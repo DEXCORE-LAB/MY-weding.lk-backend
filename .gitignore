@@ -1,0 +1,23 @@
+# Secrets
+.env
+
+# Local AI assistant notes
+CLAUDE.md
+
+# Build output
+target/
+
+# IDEs
+.idea/
+*.iml
+.vscode/
+
+# Logs and OS files
+*.log
+.DS_Store
+
+# Frontend
+node_modules/
+
+# Maven wrapper uses distributionType=only-script, so the jar is never needed
+backend/.mvn/wrapper/maven-wrapper.jar
