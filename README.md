@@ -1,0 +1,58 @@
+# Start My Wedding — Backend
+
+Backend for **Start My Wedding**, a web platform that brings wedding planning in Sri Lanka
+into one place: vendor discovery, bookings, budgets, payments, guests and RSVPs, gallery,
+forum, an AI wedding planner, messaging and notifications.
+
+Built with Spring Boot 4 (Java 21), MySQL 8.4 and MongoDB 8.0. The frontend is in a
+separate repository (`smw-frontend`).
+
+## Requirements
+
+- Java 21
+- Docker Desktop
+
+## Setup
+
+Copy the example env file in the repo root and set your own passwords:
+
+```bash
+cp .env.example .env
+```
+
+Avoid `@ : / ? #` in passwords, because they end up inside connection URLs.
+
+## Run everything in Docker
+
+From the repo root:
+
+```bash
+docker compose up -d --build
+```
+
+## Run the app from backend/ (daily development)
+
+Start only the databases, then run the app with the `dev` profile (the default):
+
+```bash
+docker compose up -d mysql mongodb
+cd backend
+./mvnw spring-boot:run        # Windows: .\mvnw.cmd spring-boot:run
+```
+
+You can also run `BackendApplication` from VS Code or IntelliJ. The app reads the root
+`.env` automatically.
+
+## URLs
+
+- Health check: http://localhost:8080/api/v1/health
+- Swagger UI (dev profile only): http://localhost:8080/swagger-ui.html
+- OpenAPI JSON (dev profile only): http://localhost:8080/v3/api-docs
+
+## Useful commands
+
+```bash
+docker compose logs -f backend   # follow backend logs
+docker compose down              # stop containers, keep data
+docker compose down -v           # stop and DELETE all MySQL and MongoDB data
+```
