@@ -48,6 +48,7 @@ services:
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/start_my_wedding
       SPRING_DATASOURCE_USERNAME: smw
       SPRING_DATASOURCE_PASSWORD: ${MYSQL_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
     ports:
       - "8080:8080"
 
