@@ -43,6 +43,7 @@ services:
       mysql:
         condition: service_healthy
     environment:
+      SPRING_PROFILES_ACTIVE: dev
       SPRING_MONGODB_URI: mongodb://root:${MONGO_ROOT_PASSWORD}@mongodb:27017/start_my_wedding?authSource=admin
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/start_my_wedding
       SPRING_DATASOURCE_USERNAME: smw
