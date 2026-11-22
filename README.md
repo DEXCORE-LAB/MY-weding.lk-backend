@@ -22,6 +22,19 @@ cp .env.example .env
 
 Avoid `@ : / ? #` in passwords, because they end up inside connection URLs.
 
+`JWT_SECRET` signs login tokens. Each developer generates their own and never shares it
+(production uses a different one). Paste the output into `.env` as one line, no quotes:
+
+```bash
+# Git Bash
+openssl rand -base64 64 | tr -d '\n'
+```
+
+```powershell
+# PowerShell
+$b = New-Object byte[] 64; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b)
+```
+
 ## Run everything in Docker
 
 From the repo root:
