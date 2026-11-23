@@ -1,20 +1,53 @@
 package com.startmywedding.common.exception;
 
-import java.time.Instant;
-import java.util.stream.Collectors;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.AuthenticationException;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.validation.method.ParameterErrors;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.HandlerMethodValidationException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import com.startmywedding.common.response.ErrorResponse;
+import com.startmywedding.common.response.ErrorResponse.FieldError;
+import com.startmywedding.common.security.SecurityErrorHandler;
 
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.ConstraintViolationException;
+import jakarta.validation.Path;
 
+/**
+ * Turns exceptions thrown by controllers and services into ErrorResponse JSON.
+ * Security errors from filters (no/invalid token, wrong role) are handled by SecurityErrorHandler.
+ */
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+
+    private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+
+    private static final String VALIDATION_FAILED = "Validation failed";
+
+    // ---- Our own exceptions ----
 
     @ExceptionHandler(ResourceNotFoundException.class)
     public ResponseEntity<ErrorResponse> handleNotFound(ResourceNotFoundException ex, HttpServletRequest request) {
@@ -26,22 +59,179 @@ public class GlobalExceptionHandler {
         return build(HttpStatus.CONFLICT, ex.getMessage(), request);
     }
 
-    @ExceptionHandler(MethodArgumentNotValidException.class)
-    public ResponseEntity<ErrorResponse> handleValidation(MethodArgumentNotValidException ex,
-            HttpServletRequest request) {
-        String message = ex.getBindingResult().getFieldErrors().stream()
-                .map(error -> error.getField() + ": " + error.getDefaultMessage())
-                .collect(Collectors.joining("; "));
-        return build(HttpStatus.BAD_REQUEST, message, request);
+    @ExceptionHandler(BadRequestException.class)
+    public ResponseEntity<ErrorResponse> handleBadRequest(BadRequestException ex, HttpServletRequest request) {
+        return build(HttpStatus.BAD_REQUEST, ex.getMessage(), request);
     }
 
-    private ResponseEntity<ErrorResponse> build(HttpStatus status, String message, HttpServletRequest request) {
-        ErrorResponse body = new ErrorResponse(
-                Instant.now(),
-                status.value(),
-                status.getReasonPhrase(),
-                message,
+    // ---- Validation ----
+
+    // @Valid @RequestBody failed.
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    public ResponseEntity<ErrorResponse> handleBodyValidation(MethodArgumentNotValidException ex,
+            HttpServletRequest request) {
+        List<FieldError> fieldErrors = new ArrayList<>();
+        ex.getBindingResult().getFieldErrors()
+                .forEach(error -> fieldErrors.add(new FieldError(error.getField(), error.getDefaultMessage())));
+        // Class-level rules (e.g. "passwords must match") have no single field.
+        ex.getBindingResult().getGlobalErrors()
+                .forEach(error -> fieldErrors.add(new FieldError(error.getObjectName(), error.getDefaultMessage())));
+        log.debug("Validation failed on {}: {} error(s)", request.getRequestURI(), fieldErrors.size());
+        return build(HttpStatus.BAD_REQUEST, VALIDATION_FAILED, request, fieldErrors);
+    }
+
+    // Constraints directly on controller parameters, e.g. @RequestParam @Min(1) int page.
+    @ExceptionHandler(HandlerMethodValidationException.class)
+    public ResponseEntity<ErrorResponse> handleMethodValidation(HandlerMethodValidationException ex,
+            HttpServletRequest request) {
+        List<FieldError> fieldErrors = new ArrayList<>();
+        ex.getParameterValidationResults().forEach(result -> {
+            if (result instanceof ParameterErrors errors) {
+                errors.getFieldErrors()
+                        .forEach(error -> fieldErrors.add(new FieldError(error.getField(), error.getDefaultMessage())));
+            } else {
+                String name = result.getMethodParameter().getParameterName();
+                result.getResolvableErrors()
+                        .forEach(error -> fieldErrors.add(new FieldError(name, error.getDefaultMessage())));
+            }
+        });
+        log.debug("Parameter validation failed on {}", request.getRequestURI());
+        return build(HttpStatus.BAD_REQUEST, VALIDATION_FAILED, request, fieldErrors);
+    }
+
+    // @Validated on a service or component.
+    @ExceptionHandler(ConstraintViolationException.class)
+    public ResponseEntity<ErrorResponse> handleConstraintViolation(ConstraintViolationException ex,
+            HttpServletRequest request) {
+        List<FieldError> fieldErrors = ex.getConstraintViolations().stream()
+                .map(violation -> new FieldError(lastNodeName(violation.getPropertyPath()), violation.getMessage()))
+                .toList();
+        log.debug("Constraint violation on {}", request.getRequestURI());
+        return build(HttpStatus.BAD_REQUEST, VALIDATION_FAILED, request, fieldErrors);
+    }
+
+    // ---- Bad requests from Spring MVC ----
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<ErrorResponse> handleNotReadable(HttpMessageNotReadableException ex,
+            HttpServletRequest request) {
+        log.debug("Malformed request body on {}", request.getRequestURI());
+        return build(HttpStatus.BAD_REQUEST, "Malformed request body", request);
+    }
+
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<ErrorResponse> handleTypeMismatch(MethodArgumentTypeMismatchException ex,
+            HttpServletRequest request) {
+        log.debug("Type mismatch for '{}' on {}", ex.getName(), request.getRequestURI());
+        return build(HttpStatus.BAD_REQUEST, "Invalid value for parameter '" + ex.getName() + "'", request);
+    }
+
+    @ExceptionHandler(MissingServletRequestParameterException.class)
+    public ResponseEntity<ErrorResponse> handleMissingParameter(MissingServletRequestParameterException ex,
+            HttpServletRequest request) {
+        log.debug("Missing parameter '{}' on {}", ex.getParameterName(), request.getRequestURI());
+        return build(HttpStatus.BAD_REQUEST, "Missing required parameter '" + ex.getParameterName() + "'", request);
+    }
+
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    public ResponseEntity<ErrorResponse> handleMethodNotSupported(HttpRequestMethodNotSupportedException ex,
+            HttpServletRequest request) {
+        log.debug("Method {} not supported on {}", ex.getMethod(), request.getRequestURI());
+        HttpStatus status = HttpStatus.METHOD_NOT_ALLOWED;
+        ErrorResponse body = ErrorResponse.of(status, "HTTP method " + ex.getMethod() + " is not supported for this path",
                 request.getRequestURI());
-        return ResponseEntity.status(status).body(body);
+        // Tell the client which methods do work here.
+        Set<HttpMethod> allowed = ex.getSupportedHttpMethods();
+        HttpHeaders headers = new HttpHeaders();
+        if (allowed != null && !allowed.isEmpty()) {
+            headers.setAllow(allowed);
+        }
+        return ResponseEntity.status(status).headers(headers).body(body);
+    }
+
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    public ResponseEntity<ErrorResponse> handleMediaTypeNotSupported(HttpMediaTypeNotSupportedException ex,
+            HttpServletRequest request) {
+        log.debug("Unsupported content type {} on {}", ex.getContentType(), request.getRequestURI());
+        return build(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Content type is not supported", request);
+    }
+
+    // No controller matches the URL.
+    @ExceptionHandler(NoResourceFoundException.class)
+    public ResponseEntity<ErrorResponse> handleNoResource(NoResourceFoundException ex, HttpServletRequest request) {
+        log.debug("No endpoint for {} {}", request.getMethod(), request.getRequestURI());
+        return build(HttpStatus.NOT_FOUND, "Resource not found", request);
+    }
+
+    // ---- Security errors thrown inside controllers (e.g. @PreAuthorize) ----
+
+    @ExceptionHandler(AccessDeniedException.class)
+    public ResponseEntity<ErrorResponse> handleAccessDenied(AccessDeniedException ex, HttpServletRequest request) {
+        // Same rule as Spring Security: not logged in → 401, logged in but not allowed → 403.
+        if (isAnonymous(SecurityContextHolder.getContext().getAuthentication())) {
+            log.debug("Access denied (not logged in) on {}", request.getRequestURI());
+            return build(HttpStatus.UNAUTHORIZED, SecurityErrorHandler.AUTHENTICATION_REQUIRED_MESSAGE, request);
+        }
+        log.debug("Access denied on {}", request.getRequestURI());
+        return build(HttpStatus.FORBIDDEN, SecurityErrorHandler.ACCESS_DENIED_MESSAGE, request);
+    }
+
+    @ExceptionHandler(AuthenticationException.class)
+    public ResponseEntity<ErrorResponse> handleAuthentication(AuthenticationException ex, HttpServletRequest request) {
+        log.debug("Authentication failed on {}", request.getRequestURI());
+        return build(HttpStatus.UNAUTHORIZED, SecurityErrorHandler.AUTHENTICATION_REQUIRED_MESSAGE, request);
+    }
+
+    // ---- Database ----
+
+    // Unique key or foreign key broken. Never send SQL details to the client.
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<ErrorResponse> handleDataIntegrity(DataIntegrityViolationException ex,
+            HttpServletRequest request) {
+        log.warn("Data integrity violation on {} {}: {}", request.getMethod(), request.getRequestURI(),
+                ex.getMostSpecificCause().getClass().getSimpleName());
+        return build(HttpStatus.CONFLICT, "The request conflicts with existing data", request);
+    }
+
+    // ---- Everything else ----
+
+    @ExceptionHandler(Exception.class)
+    public ResponseEntity<ErrorResponse> handleUnexpected(Exception ex, HttpServletRequest request) {
+        // Spring exceptions that already carry a status (e.g. 406) keep it, with a generic message.
+        if (ex instanceof org.springframework.web.ErrorResponse springError) {
+            HttpStatus status = HttpStatus.resolve(springError.getStatusCode().value());
+            if (status != null && !status.is5xxServerError()) {
+                log.debug("{} on {}: {}", status.value(), request.getRequestURI(), ex.getClass().getSimpleName());
+                return build(status, status.getReasonPhrase(), request);
+            }
+        }
+        log.error("Unexpected error on {} {}", request.getMethod(), request.getRequestURI(), ex);
+        return build(HttpStatus.INTERNAL_SERVER_ERROR, "Something went wrong", request);
+    }
+
+    // ---- Helpers ----
+
+    private ResponseEntity<ErrorResponse> build(HttpStatus status, String message, HttpServletRequest request) {
+        return build(status, message, request, null);
+    }
+
+    private ResponseEntity<ErrorResponse> build(HttpStatus status, String message, HttpServletRequest request,
+            List<FieldError> fieldErrors) {
+        return ResponseEntity.status(status).body(ErrorResponse.of(status, message, request.getRequestURI(), fieldErrors));
+    }
+
+    private static boolean isAnonymous(Authentication authentication) {
+        return authentication == null
+                || authentication instanceof AnonymousAuthenticationToken
+                || !authentication.isAuthenticated();
+    }
+
+    // "createBooking.request.email" → "email"
+    private static String lastNodeName(Path path) {
+        String name = null;
+        for (Path.Node node : path) {
+            name = node.getName();
+        }
+        return name;
     }
 }
