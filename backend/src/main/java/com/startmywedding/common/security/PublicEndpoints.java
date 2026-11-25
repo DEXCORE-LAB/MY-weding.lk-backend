@@ -18,8 +18,6 @@ public final class PublicEndpoints {
             "/v3/api-docs/**",
             "/swagger-ui/**",
             "/swagger-ui.html",
-            // TODO SMW-52: narrow this to the exact login/register/refresh paths.
-            "/api/v1/auth/**",
             "/api/v1/rsvp/**"
     };
 
@@ -37,6 +35,13 @@ public final class PublicEndpoints {
 
     // Public for POST only.
     public static final String[] POST = {
-            "/api/v1/contact"
+            "/api/v1/contact",
+            // Auth: only these exact paths. Anything else under /api/v1/auth (e.g. /me) needs a token.
+            // refresh and logout use the refresh cookie, not an access token.
+            "/api/v1/auth/register/couple",
+            "/api/v1/auth/register/vendor",
+            "/api/v1/auth/login",
+            "/api/v1/auth/refresh",
+            "/api/v1/auth/logout"
     };
 }
