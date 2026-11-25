@@ -1,0 +1,104 @@
+package com.startmywedding.modules.user.service;
+
+import java.nio.charset.StandardCharsets;
+import java.util.Locale;
+import java.util.Optional;
+
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import com.startmywedding.common.exception.BadRequestException;
+import com.startmywedding.common.exception.DuplicateResourceException;
+import com.startmywedding.common.exception.ResourceNotFoundException;
+import com.startmywedding.common.security.Role;
+import com.startmywedding.modules.user.dto.UserAccount;
+import com.startmywedding.modules.user.dto.response.UserResponse;
+import com.startmywedding.modules.user.entity.User;
+import com.startmywedding.modules.user.entity.UserStatus;
+import com.startmywedding.modules.user.repository.UserRepository;
+
+/**
+ * The only way other modules read or create users.
+ */
+@Service
+public class UserService {
+
+    public static final String EMAIL_ALREADY_REGISTERED = "Email already registered";
+
+    // BCrypt only uses the first 72 bytes and Spring refuses longer passwords.
+    private static final int MAX_PASSWORD_BYTES = 72;
+
+    private final UserRepository userRepository;
+    private final PasswordEncoder passwordEncoder;
+
+    public UserService(UserRepository userRepository, PasswordEncoder passwordEncoder) {
+        this.userRepository = userRepository;
+        this.passwordEncoder = passwordEncoder;
+    }
+
+    @Transactional
+    public UserResponse createUser(String email, String rawPassword, String fullName, String phone, Role role) {
+        String normalizedEmail = normalizeEmail(email);
+        if (userRepository.existsByEmail(normalizedEmail)) {
+            throw new DuplicateResourceException(EMAIL_ALREADY_REGISTERED);
+        }
+        if (rawPassword.getBytes(StandardCharsets.UTF_8).length > MAX_PASSWORD_BYTES) {
+            throw new BadRequestException("Password is too long");
+        }
+
+        User user = new User();
+        user.setEmail(normalizedEmail);
+        user.setPasswordHash(passwordEncoder.encode(rawPassword));
+        user.setFullName(fullName.trim());
+        user.setPhone(phone == null || phone.isBlank() ? null : phone.trim());
+        user.setRole(role);
+
+        try {
+            return toResponse(userRepository.saveAndFlush(user));
+        } catch (DataIntegrityViolationException ex) {
+            // Two sign-ups with the same email at the same moment: the unique index wins.
+            throw new DuplicateResourceException(EMAIL_ALREADY_REGISTERED);
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public Optional<UserAccount> findAccountByEmail(String email) {
+        if (email == null) {
+            return Optional.empty();
+        }
+        return userRepository.findByEmail(normalizeEmail(email)).map(UserService::toAccount);
+    }
+
+    @Transactional(readOnly = true)
+    public Optional<UserAccount> findAccountById(Long id) {
+        return userRepository.findById(id).map(UserService::toAccount);
+    }
+
+    @Transactional(readOnly = true)
+    public UserResponse getById(Long id) {
+        return userRepository.findById(id)
+                .map(UserService::toResponse)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+    }
+
+    @Transactional(readOnly = true)
+    public boolean existsByEmail(String email) {
+        return userRepository.existsByEmail(normalizeEmail(email));
+    }
+
+    private static String normalizeEmail(String email) {
+        return email.trim().toLowerCase(Locale.ROOT);
+    }
+
+    private static UserAccount toAccount(User user) {
+        return new UserAccount(user.getId(), user.getEmail(), user.getPasswordHash(), user.getRole(),
+                user.getFullName(), user.getStatus() == UserStatus.ACTIVE);
+    }
+
+    private static UserResponse toResponse(User user) {
+        return new UserResponse(user.getId(), user.getEmail(), user.getRole(), user.getFullName(),
+                user.getPhone(), user.getStatus().name(), user.isEmailVerified(), user.getCreatedAt());
+    }
+}
