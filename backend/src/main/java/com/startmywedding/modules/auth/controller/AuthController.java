@@ -1,0 +1,93 @@
+package com.startmywedding.modules.auth.controller;
+
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.CookieValue;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+
+import com.startmywedding.common.config.OpenApiConfig;
+import com.startmywedding.common.security.AuthenticatedUser;
+import com.startmywedding.common.security.Role;
+import com.startmywedding.modules.auth.dto.request.LoginRequest;
+import com.startmywedding.modules.auth.dto.request.RegisterRequest;
+import com.startmywedding.modules.auth.dto.response.AccessTokenResponse;
+import com.startmywedding.modules.auth.dto.response.LoginResponse;
+import com.startmywedding.modules.auth.service.AuthService;
+import com.startmywedding.modules.auth.service.RefreshTokenCookies;
+import com.startmywedding.modules.user.dto.response.UserResponse;
+
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
+
+@Tag(name = "Auth", description = "Register, login, refresh and logout")
+@RestController
+@RequestMapping("/api/v1/auth")
+public class AuthController {
+
+    private final AuthService authService;
+    private final RefreshTokenCookies refreshTokenCookies;
+
+    public AuthController(AuthService authService, RefreshTokenCookies refreshTokenCookies) {
+        this.authService = authService;
+        this.refreshTokenCookies = refreshTokenCookies;
+    }
+
+    @Operation(summary = "Register a couple account")
+    @PostMapping("/register/couple")
+    @ResponseStatus(HttpStatus.CREATED)
+    public UserResponse registerCouple(@Valid @RequestBody RegisterRequest request) {
+        return authService.register(request, Role.COUPLE);
+    }
+
+    @Operation(summary = "Register a vendor account (user only, the vendor profile comes later)")
+    @PostMapping("/register/vendor")
+    @ResponseStatus(HttpStatus.CREATED)
+    public UserResponse registerVendor(@Valid @RequestBody RegisterRequest request) {
+        return authService.register(request, Role.VENDOR);
+    }
+
+    @Operation(summary = "Log in; the refresh token is set as an httpOnly cookie")
+    @PostMapping("/login")
+    public ResponseEntity<LoginResponse> login(@Valid @RequestBody LoginRequest request) {
+        AuthService.LoginResult result = authService.login(request);
+        return ResponseEntity.ok()
+                .header(HttpHeaders.SET_COOKIE, refreshTokenCookies.create(result.refreshToken()).toString())
+                .body(result.body());
+    }
+
+    @Operation(summary = "Get a new access token using the refresh cookie (the cookie is rotated)")
+    @PostMapping("/refresh")
+    public ResponseEntity<AccessTokenResponse> refresh(
+            @CookieValue(name = RefreshTokenCookies.NAME, required = false) String refreshToken) {
+        AuthService.RefreshResult result = authService.refresh(refreshToken);
+        return ResponseEntity.ok()
+                .header(HttpHeaders.SET_COOKIE, refreshTokenCookies.create(result.refreshToken()).toString())
+                .body(result.body());
+    }
+
+    @Operation(summary = "Log out: revokes the refresh token and clears the cookie")
+    @PostMapping("/logout")
+    public ResponseEntity<Void> logout(
+            @CookieValue(name = RefreshTokenCookies.NAME, required = false) String refreshToken) {
+        authService.logout(refreshToken);
+        return ResponseEntity.noContent()
+                .header(HttpHeaders.SET_COOKIE, refreshTokenCookies.clear().toString())
+                .build();
+    }
+
+    @Operation(summary = "The logged-in user")
+    @SecurityRequirement(name = OpenApiConfig.BEARER_AUTH)
+    @GetMapping("/me")
+    public UserResponse me(@AuthenticationPrincipal AuthenticatedUser user) {
+        return authService.me(user.id());
+    }
+}

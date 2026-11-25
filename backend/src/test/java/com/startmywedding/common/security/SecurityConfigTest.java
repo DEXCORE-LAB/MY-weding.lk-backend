@@ -21,10 +21,13 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.startmywedding.common.controller.HealthController;
+
 /**
  * Checks the security rules with a test-only controller. No database needed.
  */
-@WebMvcTest
+// Only the health controller, so new controllers in other modules don't break this test
+@WebMvcTest(HealthController.class)
 @Import({ SecurityConfig.class, JwtService.class, SecurityErrorHandler.class,
         SecurityConfigTest.TestController.class })
 @TestPropertySource(properties = "jwt.secret=" + JwtServiceTest.TEST_SECRET)

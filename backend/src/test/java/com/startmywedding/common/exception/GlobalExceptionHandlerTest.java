@@ -33,6 +33,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.multipart.MultipartException;
 
+import com.startmywedding.common.controller.HealthController;
 import com.startmywedding.common.response.PageResponse;
 import com.startmywedding.common.security.JwtService;
 import com.startmywedding.common.security.Role;
@@ -48,7 +49,8 @@ import jakarta.validation.constraints.NotBlank;
  * Checks the error JSON with a test-only controller. No database needed.
  * GlobalExceptionHandler is picked up by @WebMvcTest automatically.
  */
-@WebMvcTest
+// Only the health controller, so new controllers in other modules don't break this test
+@WebMvcTest(HealthController.class)
 @Import({ SecurityConfig.class, JwtService.class, SecurityErrorHandler.class,
         GlobalExceptionHandlerTest.TestController.class })
 @TestPropertySource(properties = "jwt.secret=" + GlobalExceptionHandlerTest.TEST_SECRET)

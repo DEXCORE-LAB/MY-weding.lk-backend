@@ -37,6 +37,11 @@ public class JwtService {
         this.accessTokenExpiration = properties.accessTokenExpiration();
     }
 
+    // Used for "expiresIn" in login and refresh responses.
+    public Duration getAccessTokenExpiration() {
+        return accessTokenExpiration;
+    }
+
     public String generateAccessToken(Long userId, String email, Role role) {
         Instant now = Instant.now();
         return Jwts.builder()

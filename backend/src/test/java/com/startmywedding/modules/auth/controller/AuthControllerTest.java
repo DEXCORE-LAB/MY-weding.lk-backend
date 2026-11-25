@@ -1,0 +1,252 @@
+package com.startmywedding.modules.auth.controller;
+
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.hasItems;
+import static org.hamcrest.Matchers.not;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.time.Instant;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+
+import com.startmywedding.common.exception.DuplicateResourceException;
+import com.startmywedding.common.exception.ForbiddenException;
+import com.startmywedding.common.exception.UnauthorizedException;
+import com.startmywedding.common.security.JwtService;
+import com.startmywedding.common.security.Role;
+import com.startmywedding.common.security.SecurityConfig;
+import com.startmywedding.common.security.SecurityErrorHandler;
+import com.startmywedding.modules.auth.config.AuthConfig;
+import com.startmywedding.modules.auth.dto.response.AccessTokenResponse;
+import com.startmywedding.modules.auth.dto.response.LoginResponse;
+import com.startmywedding.modules.auth.service.AuthService;
+import com.startmywedding.modules.auth.service.RefreshTokenCookies;
+import com.startmywedding.modules.user.dto.response.UserResponse;
+
+import jakarta.servlet.http.Cookie;
+
+/**
+ * HTTP layer of /api/v1/auth with the real security rules. AuthService is mocked, no database.
+ */
+@WebMvcTest(AuthController.class)
+@Import({ SecurityConfig.class, JwtService.class, SecurityErrorHandler.class, AuthConfig.class,
+        RefreshTokenCookies.class })
+@TestPropertySource(properties = "jwt.secret=" + AuthControllerTest.TEST_SECRET)
+class AuthControllerTest {
+
+    // Test-only key, never use it outside tests.
+    static final String TEST_SECRET = "dGVzdC1vbmx5LXNlY3JldC1kby1ub3QtdXNlLWluLXJlYWwtYXBwcy0wMTIzNDU2Nzg5";
+
+    private static final String VALID_REGISTER_BODY = """
+            {"email": "couple@example.com", "password": "Password1", "fullName": "Nimal Perera", "phone": "+94771234567"}
+            """;
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @Autowired
+    private JwtService jwtService;
+
+    @MockitoBean
+    private AuthService authService;
+
+    // ---- register ----
+
+    @Test
+    void registerCoupleReturns201WithUserInfo() throws Exception {
+        when(authService.register(any(), eq(Role.COUPLE))).thenReturn(user(1L, "couple@example.com", Role.COUPLE));
+
+        mockMvc.perform(post("/api/v1/auth/register/couple").contentType(MediaType.APPLICATION_JSON)
+                .content(VALID_REGISTER_BODY))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value(1))
+                .andExpect(jsonPath("$.email").value("couple@example.com"))
+                .andExpect(jsonPath("$.role").value("COUPLE"))
+                .andExpect(jsonPath("$.passwordHash").doesNotExist())
+                // No auto-login on register.
+                .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
+    }
+
+    @Test
+    void registerVendorUsesVendorRole() throws Exception {
+        when(authService.register(any(), eq(Role.VENDOR))).thenReturn(user(2L, "vendor@example.com", Role.VENDOR));
+
+        mockMvc.perform(post("/api/v1/auth/register/vendor").contentType(MediaType.APPLICATION_JSON)
+                .content(VALID_REGISTER_BODY))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.role").value("VENDOR"));
+        verify(authService).register(any(), eq(Role.VENDOR));
+    }
+
+    @Test
+    void registerDuplicateEmailReturns409() throws Exception {
+        when(authService.register(any(), any())).thenThrow(new DuplicateResourceException("Email already registered"));
+
+        mockMvc.perform(post("/api/v1/auth/register/couple").contentType(MediaType.APPLICATION_JSON)
+                .content(VALID_REGISTER_BODY))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value("Email already registered"));
+    }
+
+    @Test
+    void registerInvalidBodyReturns400WithFieldErrors() throws Exception {
+        mockMvc.perform(post("/api/v1/auth/register/couple").contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"email": "not-an-email", "password": "abcdefgh", "fullName": "", "phone": "12"}
+                        """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Validation failed"))
+                .andExpect(jsonPath("$.fieldErrors[*].field").value(hasItems("email", "password", "fullName", "phone")))
+                .andExpect(jsonPath("$.fieldErrors[?(@.field == 'password')].message")
+                        .value(hasItems("must contain at least one letter and one number")));
+        verifyNoInteractions(authService);
+    }
+
+    // ---- login ----
+
+    @Test
+    void loginReturnsAccessTokenAndSetsRefreshCookie() throws Exception {
+        LoginResponse body = new LoginResponse("access-token", 900,
+                new LoginResponse.LoggedInUser(1L, "couple@example.com", Role.COUPLE, "Nimal Perera"));
+        when(authService.login(any())).thenReturn(new AuthService.LoginResult(body, "raw-refresh-token"));
+
+        mockMvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"email": "couple@example.com", "password": "Password1"}
+                        """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.accessToken").value("access-token"))
+                .andExpect(jsonPath("$.expiresIn").value(900))
+                .andExpect(jsonPath("$.user.id").value(1))
+                .andExpect(jsonPath("$.user.role").value("COUPLE"))
+                .andExpect(jsonPath("$.user.fullName").value("Nimal Perera"))
+                // The refresh token is only in the cookie, never in the JSON.
+                .andExpect(jsonPath("$.refreshToken").doesNotExist())
+                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("refresh_token=raw-refresh-token")))
+                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("HttpOnly")))
+                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("SameSite=Lax")))
+                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("Path=/api/v1/auth")))
+                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("Max-Age=604800")))
+                // Secure is off in dev (no HTTPS), on in prod.
+                .andExpect(header().string(HttpHeaders.SET_COOKIE, not(containsString("Secure"))));
+    }
+
+    @Test
+    void loginWithBadCredentialsReturns401() throws Exception {
+        when(authService.login(any())).thenThrow(new UnauthorizedException(AuthService.INVALID_CREDENTIALS));
+
+        mockMvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"email": "couple@example.com", "password": "WrongPassword1"}
+                        """))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.message").value("Invalid email or password"))
+                .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
+    }
+
+    @Test
+    void loginDisabledAccountReturns403() throws Exception {
+        when(authService.login(any())).thenThrow(new ForbiddenException(AuthService.ACCOUNT_DISABLED));
+
+        mockMvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"email": "couple@example.com", "password": "Password1"}
+                        """))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.message").value("Account is disabled"));
+    }
+
+    @Test
+    void loginWithEmptyBodyReturns400() throws Exception {
+        mockMvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors[*].field").value(hasItems("email", "password")));
+    }
+
+    // ---- refresh ----
+
+    @Test
+    void refreshReadsCookieAndRotatesIt() throws Exception {
+        when(authService.refresh("old-refresh-token")).thenReturn(
+                new AuthService.RefreshResult(new AccessTokenResponse("new-access-token", 900), "new-refresh-token"));
+
+        mockMvc.perform(post("/api/v1/auth/refresh").cookie(new Cookie("refresh_token", "old-refresh-token")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.accessToken").value("new-access-token"))
+                .andExpect(jsonPath("$.expiresIn").value(900))
+                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("refresh_token=new-refresh-token")));
+    }
+
+    @Test
+    void refreshWithoutCookieReturns401() throws Exception {
+        when(authService.refresh(isNull()))
+                .thenThrow(new UnauthorizedException("Invalid or expired refresh token"));
+
+        mockMvc.perform(post("/api/v1/auth/refresh"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.message").value("Invalid or expired refresh token"));
+    }
+
+    // ---- logout ----
+
+    @Test
+    void logoutRevokesTokenAndClearsCookieWithoutAccessToken() throws Exception {
+        mockMvc.perform(post("/api/v1/auth/logout").cookie(new Cookie("refresh_token", "old-refresh-token")))
+                .andExpect(status().isNoContent())
+                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("refresh_token=")))
+                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("Max-Age=0")));
+        verify(authService).logout("old-refresh-token");
+    }
+
+    // ---- me ----
+
+    @Test
+    void meWithoutTokenReturns401() throws Exception {
+        mockMvc.perform(get("/api/v1/auth/me"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.status").value(401));
+        verifyNoInteractions(authService);
+    }
+
+    @Test
+    void meWithTokenReturnsCurrentUser() throws Exception {
+        when(authService.me(5L)).thenReturn(user(5L, "vendor@example.com", Role.VENDOR));
+        String token = jwtService.generateAccessToken(5L, "vendor@example.com", Role.VENDOR);
+
+        mockMvc.perform(get("/api/v1/auth/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(5))
+                .andExpect(jsonPath("$.email").value("vendor@example.com"))
+                .andExpect(jsonPath("$.role").value("VENDOR"));
+    }
+
+    @Test
+    void onlyTheExactAuthPathsArePublic() throws Exception {
+        // Public paths are POST-only, so a GET on them needs a token.
+        mockMvc.perform(get("/api/v1/auth/login"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    private static UserResponse user(Long id, String email, Role role) {
+        return new UserResponse(id, email, role, "Nimal Perera", "+94771234567", "ACTIVE", false,
+                Instant.parse("2026-11-25T10:00:00Z"));
+    }
+}

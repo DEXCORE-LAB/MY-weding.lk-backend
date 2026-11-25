@@ -19,12 +19,14 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 
+import com.startmywedding.common.controller.HealthController;
 import com.startmywedding.common.security.JwtService;
 import com.startmywedding.common.security.SecurityConfig;
 import com.startmywedding.common.security.SecurityErrorHandler;
 
 // Dev files: public GET from the local folder
-@WebMvcTest
+// Only the health controller, so new controllers in other modules don't break this test
+@WebMvcTest(HealthController.class)
 @Import({ SecurityConfig.class, JwtService.class, SecurityErrorHandler.class })
 class LocalFilesWebConfigTest {
 
