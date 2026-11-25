@@ -30,6 +30,8 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.MultipartException;
 
 import com.startmywedding.common.response.PageResponse;
 import com.startmywedding.common.security.JwtService;
@@ -184,6 +186,26 @@ class GlobalExceptionHandlerTest {
                 .andExpect(content().string(not(containsString("secret-db-password"))));
     }
 
+    // Upload over the size limit → 413.
+    @Test
+    void uploadTooLargeReturns413() throws Exception {
+        mockMvc.perform(get("/api/v1/test/too-large").header(HttpHeaders.AUTHORIZATION, coupleToken()))
+                .andExpect(status().isContentTooLarge())
+                .andExpect(jsonPath("$.status").value(413))
+                .andExpect(jsonPath("$.error").value("Content Too Large"))
+                .andExpect(jsonPath("$.message").value("File is too large"))
+                .andExpect(jsonPath("$.fieldErrors").doesNotExist());
+    }
+
+    // Broken upload → 400.
+    @Test
+    void brokenMultipartReturns400() throws Exception {
+        mockMvc.perform(get("/api/v1/test/bad-multipart").header(HttpHeaders.AUTHORIZATION, coupleToken()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Invalid file upload"))
+                .andExpect(content().string(not(containsString("stream ended"))));
+    }
+
     // 401 from the filter (SecurityErrorHandler): same five keys and message as before SMW-64.
     @Test
     void securityFilter401JsonIsUnchanged() throws Exception {
@@ -292,6 +314,16 @@ class GlobalExceptionHandlerTest {
         @GetMapping({ "/api/v1/test/denied", "/api/v1/vendors/denied" })
         String denied() {
             throw new AccessDeniedException("Denied");
+        }
+
+        @GetMapping("/api/v1/test/too-large")
+        String tooLarge() {
+            throw new MaxUploadSizeExceededException(5 * 1024 * 1024);
+        }
+
+        @GetMapping("/api/v1/test/bad-multipart")
+        String badMultipart() {
+            throw new MultipartException("Multipart stream ended unexpectedly");
         }
 
         @GetMapping("/api/v1/test/page")

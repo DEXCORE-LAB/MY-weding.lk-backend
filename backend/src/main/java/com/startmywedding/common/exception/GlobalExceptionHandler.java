@@ -26,6 +26,8 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.MultipartException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import com.startmywedding.common.response.ErrorResponse;
@@ -161,6 +163,23 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ErrorResponse> handleNoResource(NoResourceFoundException ex, HttpServletRequest request) {
         log.debug("No endpoint for {} {}", request.getMethod(), request.getRequestURI());
         return build(HttpStatus.NOT_FOUND, "Resource not found", request);
+    }
+
+    // ---- File uploads ----
+
+    // Over the multipart size limits.
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public ResponseEntity<ErrorResponse> handleMaxUploadSize(MaxUploadSizeExceededException ex,
+            HttpServletRequest request) {
+        log.debug("Upload too large on {}", request.getRequestURI());
+        return build(HttpStatus.CONTENT_TOO_LARGE, "File is too large", request);
+    }
+
+    // Broken upload, e.g. cut off.
+    @ExceptionHandler(MultipartException.class)
+    public ResponseEntity<ErrorResponse> handleMultipart(MultipartException ex, HttpServletRequest request) {
+        log.debug("Invalid multipart request on {}", request.getRequestURI());
+        return build(HttpStatus.BAD_REQUEST, "Invalid file upload", request);
     }
 
     // ---- Security errors thrown inside controllers (e.g. @PreAuthorize) ----
