@@ -11,6 +11,7 @@ import java.util.HexFormat;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -35,6 +36,8 @@ public class RefreshTokenService {
     private final Clock clock;
     private final SecureRandom secureRandom = new SecureRandom();
 
+    // Spring uses this one; the Clock constructor below is for tests.
+    @Autowired
     public RefreshTokenService(RefreshTokenRepository repository, AuthProperties properties) {
         this(repository, properties, Clock.systemUTC());
     }
