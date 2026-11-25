@@ -22,6 +22,9 @@ cp .env.example .env
 
 Avoid `@ : / ? #` in passwords, because they end up inside connection URLs.
 
+`MONGO_ROOT_PASSWORD` is required. The app has no default for it and stops at startup
+with "MongoDB password is not set" if it's missing.
+
 `JWT_SECRET` signs login tokens. Each developer generates their own and never shares it
 (production uses a different one). Paste the output into `.env` as one line, no quotes:
 
