@@ -7,6 +7,12 @@ CLAUDE.md
 # Build output
 target/
 
+# Dev uploads
+uploads/
+
+# Manual checks (real S3), never commit
+backend/src/test/java/com/startmywedding/manual/
+
 # IDEs
 .idea/
 *.iml

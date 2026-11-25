@@ -3,6 +3,7 @@ target/
 .vscode/
 .git/
 .env
+uploads/
 *.iml
 *.log
 HELP.md

@@ -30,7 +30,9 @@ public final class PublicEndpoints {
             "/api/v1/vendors/**",
             "/api/v1/categories/**",
             "/api/v1/forum/**",
-            "/api/v1/gallery/**"
+            "/api/v1/gallery/**",
+            // Dev uploads (local storage only, 404 in prod).
+            "/api/v1/dev-files/**"
     };
 
     // Public for POST only.
