@@ -34,6 +34,14 @@ services:
       timeout: 5s
       retries: 10
 
+  # Fake SMTP server for dev, inbox at http://localhost:8025
+  mailpit:
+    image: axllent/mailpit:v1.34.0
+    container_name: smw-mailpit
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+
   backend:
     build: ./backend
     container_name: smw-backend
@@ -42,6 +50,8 @@ services:
         condition: service_healthy
       mysql:
         condition: service_healthy
+      mailpit:
+        condition: service_started
     environment:
       SPRING_PROFILES_ACTIVE: dev
       SPRING_MONGODB_URI: mongodb://root:${MONGO_ROOT_PASSWORD}@mongodb:27017/start_my_wedding?authSource=admin
@@ -49,6 +59,9 @@ services:
       SPRING_DATASOURCE_USERNAME: smw
       SPRING_DATASOURCE_PASSWORD: ${MYSQL_PASSWORD}
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      # Service name, localhost would be the container itself
+      MAIL_HOST: mailpit
+      MAIL_PORT: 1025
     ports:
       - "8080:8080"
 
