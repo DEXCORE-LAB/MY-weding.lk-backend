@@ -59,9 +59,16 @@ cd backend
 You can also run `BackendApplication` from VS Code or IntelliJ. The app reads the root
 `.env` automatically.
 
+## Emails in dev (Mailpit)
+
+The dev profile sends every email to Mailpit, a local fake mail server. Start it with
+`docker compose up -d mailpit` and read the emails at http://localhost:8025.
+See `docs/backend/email-guide.md`.
+
 ## URLs
 
 - Health check: http://localhost:8080/api/v1/health
+- Mailpit inbox (dev emails): http://localhost:8025
 - Swagger UI (dev profile only): http://localhost:8080/swagger-ui.html
 - OpenAPI JSON (dev profile only): http://localhost:8080/v3/api-docs
 
