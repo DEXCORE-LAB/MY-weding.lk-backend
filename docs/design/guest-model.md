@@ -1,0 +1,174 @@
+# Guest, household and invitation model (SMW-75)
+
+How guests, households and invitations with RSVP will be stored. The guest list, RSVP and
+seating APIs (later tasks) follow this.
+
+Written by DW, approved by LP on 26 Nov 2026.
+
+## 1. Tables
+
+All tables are in MySQL. Entities extend `BaseEntity` (`id BIGINT` auto increment +
+`created_at`, `updated_at`).
+
+| Table | Module | Purpose |
+|---|---|---|
+| household | `modules/guest` | A family or group of guests, belongs to one couple |
+| guest | `modules/guest` | One person on the guest list, with their own RSVP status and table |
+| invitation | `modules/invitation` | One invitation (and RSVP link) per household, plus the RSVP note |
+
+A single guest is a household of one, so every guest gets an invitation the same way.
+
+```mermaid
+erDiagram
+    users ||--o{ household : "couple has"
+    household ||--o{ guest : contains
+    household ||--o| invitation : gets
+```
+
+- The couple is a `users` row with role COUPLE. One shared COUPLE account per couple for now.
+- `household` → `users` and `invitation` → `household` cross module boundaries. In Java they
+  are plain `Long` fields (`coupleUserId`, `householdId`), not entity links (architecture
+  rule 1). The foreign keys are still in the database.
+- `guest` → `household` is inside one module, so `Guest` has a `@ManyToOne(fetch = LAZY)`
+  `household` field, like `VendorPackage` → `Vendor`. Guest list queries need the household
+  anyway (couple, side, name), and a join in JPQL is simpler than loading ids by hand.
+- Enums are stored as VARCHAR: `@Enumerated(EnumType.STRING)` + `@JdbcTypeCode(SqlTypes.VARCHAR)`.
+
+### household
+| Column | Type | Notes |
+|---|---|---|
+| id | BIGINT | PK |
+| couple_user_id | BIGINT | NOT NULL, FK users, ON DELETE CASCADE, indexed |
+| name | VARCHAR(100) | NOT NULL, e.g. "Perera family" |
+| side | VARCHAR(10) | NOT NULL, BRIDE, GROOM or BOTH |
+| contact_email | VARCHAR(255) | Nullable, where the invitation email goes |
+| contact_phone | VARCHAR(20) | Nullable, for WhatsApp / calls |
+| notes | VARCHAR(500) | Nullable, couple's own notes |
+
+The service checks that `couple_user_id` belongs to a COUPLE user (the DB can't).
+
+### guest
+| Column | Type | Notes |
+|---|---|---|
+| id | BIGINT | PK |
+| household_id | BIGINT | NOT NULL, FK household, ON DELETE CASCADE |
+| full_name | VARCHAR(100) | NOT NULL |
+| phone | VARCHAR(20) | Nullable |
+| email | VARCHAR(255) | Nullable |
+| side | VARCHAR(10) | NOT NULL, BRIDE, GROOM or BOTH (the UI fills in the household's side) |
+| rsvp_status | VARCHAR(10) | NOT NULL, default PENDING. PENDING, ACCEPTED, DECLINED, MAYBE |
+| rsvp_updated_by | VARCHAR(10) | Nullable, COUPLE or GUEST: who made the last status change |
+| rsvp_updated_at | DATETIME(6) | Nullable, when the last status change was made |
+| table_label | VARCHAR(30) | Nullable, e.g. "Table 7" |
+
+Index `(household_id, rsvp_status)`: it serves the FK and "guests by status" queries.
+
+DB checks:
+- `chk_guest_table`: `table_label IS NULL OR rsvp_status = 'ACCEPTED'`. Only confirmed guests
+  get a table.
+- `chk_guest_rsvp_updated`: `rsvp_updated_by` and `rsvp_updated_at` are both null or both set.
+
+### invitation
+| Column | Type | Notes |
+|---|---|---|
+| id | BIGINT | PK |
+| household_id | BIGINT | NOT NULL, unique (one per household), FK household, ON DELETE CASCADE |
+| token | VARCHAR(64) | NOT NULL, unique, binary collation (see 3). The RSVP link |
+| status | VARCHAR(10) | NOT NULL, default DRAFT. DRAFT or SENT: only says if it was emailed |
+| sent_at | DATETIME(6) | Nullable, last time it was emailed |
+| rsvp_deadline | DATE | Nullable (no deadline). Link closes at the end of this day, Asia/Colombo |
+| rsvp_message | VARCHAR(500) | Nullable, note from the household with their answers |
+| first_responded_at | DATETIME(6) | Nullable, first time the household answered |
+| last_responded_at | DATETIME(6) | Nullable, last time the household answered |
+
+DB checks:
+- `chk_invitation_sent`: `(status = 'DRAFT' AND sent_at IS NULL) OR (status = 'SENT' AND sent_at IS NOT NULL)`.
+- `chk_invitation_responded`: `first_responded_at` and `last_responded_at` are both null or
+  both set, and `first_responded_at <= last_responded_at`.
+
+## 2. Why no rsvp_response table
+
+With per-guest answers on `guest`, a separate response row would only hold a message and
+two dates, always exactly one per invitation. So these three columns go on `invitation`
+instead: no extra table, no one-to-one join, no unique key to keep in sync.
+
+Not stored, because they can be derived:
+- Household answer and number of people coming = count of the household's ACCEPTED guests.
+- Whether the household answered = `first_responded_at IS NOT NULL`.
+- `max_guests`: with only listed guests (no plus-ones), it's the number of guests in the
+  household. Plus-ones come later and will add a column then.
+
+## 3. The RSVP link (token)
+
+- Created together with the invitation: 32 random bytes from `SecureRandom`, URL-safe Base64
+  without padding (43 characters, like `RefreshTokenService`). Stored as is, not hashed, so
+  the couple can copy the link for WhatsApp at any time. Hashing stays for login tokens only.
+- Link: `/rsvp/<token>`. `/api/v1/rsvp/**` is already public in `PublicEndpoints`.
+- Unique index on `token`. The column uses `utf8mb4_bin` so the lookup is case-sensitive
+  (Base64 uses upper and lower case; the default collation ignores case).
+- "Regenerate link" saves a new token in the same row. The old link stops working at once.
+  It doesn't change `status` or send an email by itself.
+- The token must never be logged, put in error messages or returned to anyone but the couple.
+
+## 4. RSVP rules
+
+| Rule | How it's stored | How it's checked |
+|---|---|---|
+| Per-guest answer | `guest.rsvp_status` | The RSVP page lists the household's guests; each gets yes / no / maybe |
+| Only listed guests | No plus-one columns | The RSVP API only accepts the household's own guest ids |
+| Change until the deadline | `invitation.rsvp_deadline` | Service: open while today in Asia/Colombo ≤ deadline (or no deadline). After it the page shows the answers read-only: "RSVP closed, please contact the couple" |
+| Latest change wins | `rsvp_updated_by` + `rsvp_updated_at` on guest | Set on every status change, by the couple (COUPLE) or through the link (GUEST) |
+| Table only for confirmed guests | `guest.table_label` | `chk_guest_table` + service. When a guest stops being ACCEPTED, the same update clears `table_label` (otherwise the check fails) |
+| Response times | `first_responded_at`, `last_responded_at` | Set by the RSVP API on each answer through the link |
+| Table and chair counts | Not stored here | Come from the couple's accepted reception hall vendor (booking module, later) |
+
+## 5. ON DELETE
+
+| FK | ON DELETE | Why |
+|---|---|---|
+| household.couple_user_id → users | CASCADE | A guest list only makes sense with its couple |
+| guest.household_id → household | CASCADE | Guests belong to their household |
+| invitation.household_id → household | CASCADE | Deleting a household also deletes its invitation, even a sent one. The UI asks for confirmation; the old link then shows "not found" |
+
+The CHECKs don't use any FK column, so MySQL allows these actions (it forbids ON DELETE on
+columns used in a CHECK).
+
+## 6. Migrations
+
+Timestamps are the real time when each file is written, later than every existing file
+(newest today: `V202611261003__vendor_create_package_tables.sql`).
+
+1. `V<yyyyMMddHHmm>__guest_create_household_and_guest_tables.sql`
+2. `V<yyyyMMddHHmm>__invitation_create_invitation_table.sql`
+
+## 7. Open questions
+
+- `rsvp_deadline` is per invitation, so households could get different deadlines. Is that
+  wanted, or should the UI always set the same date for all of a couple's invitations?
+- Existing tables `users` and `refresh_tokens` are plural. The singular rule is for new tables
+  only, and those two are not renamed. Correct?
+
+## 8. Decisions (LP, 26 Nov)
+
+- One invitation per household; a single guest is a household of one.
+- Per-guest RSVP: yes / no / maybe for each listed guest.
+- Household has `contact_email` and `contact_phone` (both nullable).
+- ON DELETE CASCADE from `users` down to household, guest and invitation.
+- The RSVP token is stored as is, not hashed (hashing is for login tokens only). It is created
+  with the invitation, always present, and can be copied at any time. "Regenerate link"
+  replaces it. Never log it.
+- DRAFT / SENT only says whether the invitation was emailed; `sent_at` is set when emailed.
+- Guests can change their RSVP until the deadline. After it, answers are read-only with
+  "RSVP closed, please contact the couple". `rsvp_deadline` is a DATE, closing at the end of
+  that day in Asia/Colombo. Checked in the service.
+- Only listed guests in Sprint 1, no plus-ones.
+- Latest change wins: `rsvp_updated_by` (COUPLE / GUEST) and `rsvp_updated_at` on guest.
+- Deleting a household with a sent invitation is not blocked; the UI asks for confirmation.
+- One shared COUPLE account per couple for now.
+- Singular table names (team rule): household, guest, invitation.
+- Don't store what can be derived (people coming, household answer).
+- No `rsvp_response` table: the RSVP message and response times are columns on `invitation`
+  (see 2).
+- No `max_guests` column while there are no plus-ones; it is the household's guest count.
+- Keep: the table CHECK, `@ManyToOne` guest → household, plain `Long` invitation → household
+  with a real FK, enums as VARCHAR with `@JdbcTypeCode`.
