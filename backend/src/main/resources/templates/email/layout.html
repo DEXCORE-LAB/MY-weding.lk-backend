@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<!--/* Shared layout for every email. Inline styles and tables only: email clients ignore CSS files. */-->
+<html lang="en" xmlns:th="http://www.thymeleaf.org" th:fragment="layout(title, content)">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light">
+  <title th:replace="${title}">Start My Wedding</title>
+</head>
+<body style="margin:0;padding:0;background-color:#f4eaf2;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f4eaf2;">
+    <tr>
+      <td align="center" style="padding:24px 12px;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;">
+
+          <!--/* Wordmark (text for now, no image) */-->
+          <tr>
+            <td align="center" style="background-color:#3b174d;border-radius:16px 16px 0 0;padding:28px 24px;">
+              <span style="font-family:Georgia,'Times New Roman',serif;font-size:26px;line-height:1.2;color:#ffffff;letter-spacing:0.5px;">Start My Wedding</span>
+            </td>
+          </tr>
+          <tr>
+            <td style="background-color:#b9955b;height:4px;line-height:4px;font-size:0;">&nbsp;</td>
+          </tr>
+
+          <!--/* White card, each email's own content goes here */-->
+          <tr>
+            <td style="background-color:#ffffff;border-radius:0 0 16px 16px;padding:32px 28px;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5;color:#000000;">
+              <div th:replace="${content}">Email content</div>
+            </td>
+          </tr>
+
+          <!--/* Footer */-->
+          <tr>
+            <td align="center" style="padding:20px 24px;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:1.5;color:#633a78;">
+              <p style="margin:0 0 4px 0;">Start My Wedding brings your wedding planning in Sri Lanka into one place.</p>
+              <p style="margin:0;">&copy; <span th:text="${#dates.year(#dates.createNow())}">2026</span> Start My Wedding</p>
+            </td>
+          </tr>
+
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>
