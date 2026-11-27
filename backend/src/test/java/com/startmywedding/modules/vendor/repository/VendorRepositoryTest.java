@@ -139,11 +139,11 @@ class VendorRepositoryTest {
         Vendor pending = saveVendor(hall, District.COLOMBO, VendorStatus.PENDING);
         PageRequest page = PageRequest.of(0, 10);
 
-        assertThat(vendorRepository.findApproved(null, null, page).getTotalElements()).isEqualTo(2);
-        Page<Vendor> halls = vendorRepository.findApproved("TEST_HALL", null, page);
+        assertThat(vendorRepository.findApproved(null, null, null, null, page).getTotalElements()).isEqualTo(2);
+        Page<Vendor> halls = vendorRepository.findApproved("TEST_HALL", null, null, null, page);
         assertThat(halls.getContent()).extracting(Vendor::getId).containsExactly(colomboHall.getId());
-        assertThat(vendorRepository.findApproved(null, District.KANDY, page).getTotalElements()).isEqualTo(1);
-        assertThat(vendorRepository.findApproved("TEST_HALL", District.KANDY, page).getTotalElements()).isZero();
+        assertThat(vendorRepository.findApproved(null, District.KANDY, null, null, page).getTotalElements()).isEqualTo(1);
+        assertThat(vendorRepository.findApproved("TEST_HALL", District.KANDY, null, null, page).getTotalElements()).isZero();
 
         assertThat(vendorRepository.findApprovedById(colomboHall.getId())).isPresent();
         assertThat(vendorRepository.findApprovedById(pending.getId())).isEmpty();

@@ -1,5 +1,6 @@
 package com.startmywedding.modules.vendor.repository;
 
+import java.math.BigDecimal;
 import java.util.Optional;
 
 import org.springframework.data.domain.Page;
@@ -17,21 +18,40 @@ import com.startmywedding.modules.vendor.entity.Vendor;
 public interface VendorRepository extends JpaRepository<Vendor, Long> {
 
     // Public directory. A null filter means "any". Category is fetched to avoid one query per vendor.
+    // Price filters use the starting price (lowest public, published package); vendors without one drop out.
     @Query(value = """
             select v from Vendor v join fetch v.category c
             where v.status = com.startmywedding.modules.vendor.entity.VendorStatus.APPROVED
               and (:categoryCode is null or c.code = :categoryCode)
               and (:district is null or v.district = :district)
+              and (:minPrice is null or (""" + STARTING_PRICE + """
+            ) >= :minPrice)
+              and (:maxPrice is null or (""" + STARTING_PRICE + """
+            ) <= :maxPrice)
             """,
             countQuery = """
             select count(v) from Vendor v join v.category c
             where v.status = com.startmywedding.modules.vendor.entity.VendorStatus.APPROVED
               and (:categoryCode is null or c.code = :categoryCode)
               and (:district is null or v.district = :district)
+              and (:minPrice is null or (""" + STARTING_PRICE + """
+            ) >= :minPrice)
+              and (:maxPrice is null or (""" + STARTING_PRICE + """
+            ) <= :maxPrice)
             """)
     Page<Vendor> findApproved(@Param("categoryCode") String categoryCode,
                               @Param("district") District district,
+                              @Param("minPrice") BigDecimal minPrice,
+                              @Param("maxPrice") BigDecimal maxPrice,
                               Pageable pageable);
+
+    // Same rule as VendorPackageRepository.findStartingPrices. Deleted packages are skipped by @SQLRestriction.
+    String STARTING_PRICE = """
+            select min(p.price) from VendorPackage p
+            where p.vendor = v
+              and p.visibility = com.startmywedding.modules.vendor.entity.PackageVisibility.PUBLIC
+              and p.status = com.startmywedding.modules.vendor.entity.PackageStatus.PUBLISHED
+            """;
 
     @Query("""
             select v from Vendor v join fetch v.category
