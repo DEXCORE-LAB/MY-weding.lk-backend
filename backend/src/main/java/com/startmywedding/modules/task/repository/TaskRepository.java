@@ -1,0 +1,36 @@
+package com.startmywedding.modules.task.repository;
+
+import java.math.BigDecimal;
+import java.util.List;
+
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+import com.startmywedding.modules.task.entity.Task;
+
+/**
+ * Only the task module uses this. Other modules go through the task service.
+ */
+public interface TaskRepository extends JpaRepository<Task, Long> {
+
+    // Id breaks ties, since two tasks can share a display order.
+    List<Task> findByCoupleUserIdOrderByDisplayOrderAscIdAsc(Long coupleUserId);
+
+    // Marketplace prices count for every task with a package, except CANCELLED ones.
+    @Query("""
+            select coalesce(sum(t.selectedPrice), 0) from Task t
+            where t.coupleUserId = :coupleUserId
+              and t.selectedVendorPackageId is not null
+              and t.status <> com.startmywedding.modules.task.entity.TaskStatus.CANCELLED
+            """)
+    BigDecimal sumSelectedPrices(@Param("coupleUserId") Long coupleUserId);
+
+    // External prices count for every task with an external vendor (EXTERNAL_VENDOR or COMPLETED).
+    @Query("""
+            select coalesce(sum(t.externalPrice), 0) from Task t
+            where t.coupleUserId = :coupleUserId
+              and t.externalVendorName is not null
+            """)
+    BigDecimal sumExternalPrices(@Param("coupleUserId") Long coupleUserId);
+}
