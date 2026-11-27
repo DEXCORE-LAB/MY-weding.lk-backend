@@ -73,7 +73,7 @@ class VendorRepositoryTest {
 
     @Test
     void savesFullVendorAndReadsItBack() {
-        VendorCategory hall = saveCategory("RECEPTION_HALL", 1);
+        VendorCategory hall = saveCategory("TEST_HALL", 1);
         CategoryAttribute tables = saveAttribute(hall, "table_count", 1);
         Vendor vendor = newVendor(hall, District.NUWARA_ELIYA);
         vendor.setDescription("A long description ".repeat(30));
@@ -93,7 +93,7 @@ class VendorRepositoryTest {
         assertThat(foundVendor.getDistrict()).isEqualTo(District.NUWARA_ELIYA);
         assertThat(foundVendor.getLatitude()).isEqualByComparingTo("6.949700");
         assertThat(foundVendor.getDescription()).hasSizeGreaterThan(255);
-        assertThat(foundVendor.getCategory().getCode()).isEqualTo("RECEPTION_HALL");
+        assertThat(foundVendor.getCategory().getCode()).isEqualTo("TEST_HALL");
         assertThat(foundVendor.getCreatedAt()).isNotNull();
 
         VendorPackage foundPkg = packageRepository.findById(pkg.getId()).orElseThrow();
@@ -111,18 +111,20 @@ class VendorRepositoryTest {
 
     @Test
     void categoryQueriesReturnActiveInOrderAndFindByCode() {
-        VendorCategory second = saveCategory("PHOTOGRAPHER", 2);
-        VendorCategory first = saveCategory("RECEPTION_HALL", 1);
-        VendorCategory inactive = saveCategory("OLD_CATEGORY", 0);
+        // Orders after the 16 seeded categories, so these two come last
+        VendorCategory second = saveCategory("TEST_PHOTO", 102);
+        VendorCategory first = saveCategory("TEST_HALL", 101);
+        VendorCategory inactive = saveCategory("TEST_OLD", 0);
         inactive.setActive(false);
         categoryRepository.saveAndFlush(inactive);
         saveAttribute(first, "chair_count", 2);
         saveAttribute(first, "max_guests", 1);
 
-        assertThat(categoryRepository.findByActiveTrueOrderByDisplayOrderAsc())
-                .extracting(VendorCategory::getCode)
-                .containsExactly("RECEPTION_HALL", "PHOTOGRAPHER");
-        assertThat(categoryRepository.findByCode("PHOTOGRAPHER")).map(VendorCategory::getId).contains(second.getId());
+        List<String> activeCodes = categoryRepository.findByActiveTrueOrderByDisplayOrderAsc().stream()
+                .map(VendorCategory::getCode)
+                .toList();
+        assertThat(activeCodes).endsWith("TEST_HALL", "TEST_PHOTO").doesNotContain("TEST_OLD");
+        assertThat(categoryRepository.findByCode("TEST_PHOTO")).map(VendorCategory::getId).contains(second.getId());
         assertThat(attributeRepository.findByCategoryIdOrderByDisplayOrderAsc(first.getId()))
                 .extracting(CategoryAttribute::getAttrKey)
                 .containsExactly("max_guests", "chair_count");
@@ -130,18 +132,18 @@ class VendorRepositoryTest {
 
     @Test
     void approvedVendorFiltersWork() {
-        VendorCategory hall = saveCategory("RECEPTION_HALL", 1);
-        VendorCategory photo = saveCategory("PHOTOGRAPHER", 2);
+        VendorCategory hall = saveCategory("TEST_HALL", 1);
+        VendorCategory photo = saveCategory("TEST_PHOTO", 2);
         Vendor colomboHall = saveVendor(hall, District.COLOMBO, VendorStatus.APPROVED);
         saveVendor(photo, District.KANDY, VendorStatus.APPROVED);
         Vendor pending = saveVendor(hall, District.COLOMBO, VendorStatus.PENDING);
         PageRequest page = PageRequest.of(0, 10);
 
         assertThat(vendorRepository.findApproved(null, null, page).getTotalElements()).isEqualTo(2);
-        Page<Vendor> halls = vendorRepository.findApproved("RECEPTION_HALL", null, page);
+        Page<Vendor> halls = vendorRepository.findApproved("TEST_HALL", null, page);
         assertThat(halls.getContent()).extracting(Vendor::getId).containsExactly(colomboHall.getId());
         assertThat(vendorRepository.findApproved(null, District.KANDY, page).getTotalElements()).isEqualTo(1);
-        assertThat(vendorRepository.findApproved("RECEPTION_HALL", District.KANDY, page).getTotalElements()).isZero();
+        assertThat(vendorRepository.findApproved("TEST_HALL", District.KANDY, page).getTotalElements()).isZero();
 
         assertThat(vendorRepository.findApprovedById(colomboHall.getId())).isPresent();
         assertThat(vendorRepository.findApprovedById(pending.getId())).isEmpty();
@@ -150,7 +152,7 @@ class VendorRepositoryTest {
 
     @Test
     void secondVendorForTheSameUserIsRejected() {
-        VendorCategory hall = saveCategory("RECEPTION_HALL", 1);
+        VendorCategory hall = saveCategory("TEST_HALL", 1);
         Vendor first = saveVendor(hall, District.COLOMBO, VendorStatus.APPROVED);
         Vendor second = newVendor(hall, District.GALLE);
         second.setUserId(first.getUserId());
@@ -161,7 +163,7 @@ class VendorRepositoryTest {
 
     @Test
     void softDeletedPackageIsNotReturned() {
-        Vendor vendor = saveVendor(saveCategory("RECEPTION_HALL", 1), District.COLOMBO, VendorStatus.APPROVED);
+        Vendor vendor = saveVendor(saveCategory("TEST_HALL", 1), District.COLOMBO, VendorStatus.APPROVED);
         VendorPackage kept = packageRepository.saveAndFlush(newPublicPackage(vendor, "100000", PackageStatus.PUBLISHED));
         VendorPackage deleted = newPublicPackage(vendor, "90000", PackageStatus.PUBLISHED);
         deleted.setDeletedAt(Instant.now());
@@ -177,7 +179,7 @@ class VendorRepositoryTest {
 
     @Test
     void publicPackageQueriesFollowTheRules() {
-        Vendor vendor = saveVendor(saveCategory("RECEPTION_HALL", 1), District.COLOMBO, VendorStatus.APPROVED);
+        Vendor vendor = saveVendor(saveCategory("TEST_HALL", 1), District.COLOMBO, VendorStatus.APPROVED);
         VendorPackage second = newPublicPackage(vendor, "200000", PackageStatus.PUBLISHED);
         second.setDisplayOrder(2);
         packageRepository.saveAndFlush(second);
@@ -197,7 +199,7 @@ class VendorRepositoryTest {
 
     @Test
     void startingPriceIgnoresPrivateUnpublishedAndDeletedPackages() {
-        VendorCategory hall = saveCategory("RECEPTION_HALL", 1);
+        VendorCategory hall = saveCategory("TEST_HALL", 1);
         Vendor vendor = saveVendor(hall, District.COLOMBO, VendorStatus.APPROVED);
         Vendor noPackages = saveVendor(hall, District.GALLE, VendorStatus.APPROVED);
         packageRepository.saveAndFlush(newPublicPackage(vendor, "200000", PackageStatus.PUBLISHED));
@@ -219,7 +221,7 @@ class VendorRepositoryTest {
 
     @Test
     void advancePercentOutsideTenToTwentyIsRejectedByTheDatabase() {
-        Vendor vendor = saveVendor(saveCategory("RECEPTION_HALL", 1), District.COLOMBO, VendorStatus.APPROVED);
+        Vendor vendor = saveVendor(saveCategory("TEST_HALL", 1), District.COLOMBO, VendorStatus.APPROVED);
         VendorPackage pkg = newPublicPackage(vendor, "100000", PackageStatus.DRAFT);
         pkg.setAdvancePercent(21);
 
@@ -229,7 +231,7 @@ class VendorRepositoryTest {
 
     @Test
     void privatePackageWithoutCoupleIsRejectedByTheDatabase() {
-        Vendor vendor = saveVendor(saveCategory("RECEPTION_HALL", 1), District.COLOMBO, VendorStatus.APPROVED);
+        Vendor vendor = saveVendor(saveCategory("TEST_HALL", 1), District.COLOMBO, VendorStatus.APPROVED);
         VendorPackage pkg = newPublicPackage(vendor, "100000", PackageStatus.DRAFT);
         pkg.setVisibility(PackageVisibility.PRIVATE);
 
@@ -239,7 +241,7 @@ class VendorRepositoryTest {
 
     @Test
     void publicPackageWithCoupleIsRejectedByTheDatabase() {
-        Vendor vendor = saveVendor(saveCategory("RECEPTION_HALL", 1), District.COLOMBO, VendorStatus.APPROVED);
+        Vendor vendor = saveVendor(saveCategory("TEST_HALL", 1), District.COLOMBO, VendorStatus.APPROVED);
         VendorPackage pkg = newPublicPackage(vendor, "100000", PackageStatus.DRAFT);
         pkg.setCustomForCoupleId(insertUser("COUPLE"));
 
@@ -249,7 +251,7 @@ class VendorRepositoryTest {
 
     @Test
     void packageEditsAreCountedInTheGivenRange() {
-        Vendor vendor = saveVendor(saveCategory("RECEPTION_HALL", 1), District.COLOMBO, VendorStatus.APPROVED);
+        Vendor vendor = saveVendor(saveCategory("TEST_HALL", 1), District.COLOMBO, VendorStatus.APPROVED);
         VendorPackage pkg = packageRepository.saveAndFlush(newPublicPackage(vendor, "100000", PackageStatus.PUBLISHED));
         for (int i = 0; i < 2; i++) {
             PackageEdit edit = new PackageEdit();
