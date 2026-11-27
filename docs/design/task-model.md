@@ -55,9 +55,9 @@ erDiagram
 | status | VARCHAR(20) | NOT NULL, default NO_VENDOR (see 2) |
 | selected_vendor_package_id | BIGINT | Nullable, the package the couple selected. FK vendor_package, ON DELETE RESTRICT |
 | selected_price | DECIMAL(12,2) | Nullable, snapshot of the package price when it's selected. Booking sets the agreed price on confirmation (Sprint 2) |
-| external_vendor_name | VARCHAR(120) | Nullable, only for EXTERNAL_VENDOR |
-| external_vendor_contact | VARCHAR(120) | Nullable, phone or email, only for EXTERNAL_VENDOR |
-| external_price | DECIMAL(12,2) | Nullable, only for EXTERNAL_VENDOR |
+| external_vendor_name | VARCHAR(120) | Nullable, only for EXTERNAL_VENDOR (kept on COMPLETED) |
+| external_vendor_contact | VARCHAR(120) | Nullable, phone or email, only for EXTERNAL_VENDOR (kept on COMPLETED) |
+| external_price | DECIMAL(12,2) | Nullable, only for EXTERNAL_VENDOR (kept on COMPLETED) |
 | estimated_cost | DECIMAL(12,2) | Nullable, the couple's own guess. Planning only, never deducted from the budget |
 | due_date | DATE | Nullable, set by the couple. Not linked to the wedding date |
 | display_order | INT | NOT NULL, default 0 |
@@ -107,7 +107,7 @@ move is in this table; any other move throws `BadRequestException` (400).
 | CONFIRMED | CANCELLED | Couple cancels, or an admin approves the vendor's cancellation (support ticket) | Booking calls the task service. Package and price are kept for history |
 | CONFIRMED | COMPLETED | Couple marks it done | Couple endpoint. No wedding-date check for now. TODO (Sprint 2): only after the wedding date from the couple profile |
 | NO_VENDOR | COMPLETED | Couple marks a task done without a vendor (e.g. "Buy the rings") | Couple endpoint |
-| EXTERNAL_VENDOR | COMPLETED | Couple marks it done | Couple endpoint |
+| EXTERNAL_VENDOR | COMPLETED | Couple marks it done | Couple endpoint. The external vendor details stay |
 | CANCELLED | NO_VENDOR | Couple looks for a new vendor, after a couple cancel or an admin-approved vendor cancel | Couple endpoint. Clears the package and price |
 | NO_VENDOR | EXTERNAL_VENDOR | Couple enters an outside vendor | Couple endpoint |
 | EXTERNAL_VENDOR | NO_VENDOR | Couple removes the outside vendor | Couple endpoint. Clears the external fields |
@@ -132,7 +132,7 @@ move is in this table; any other move throws `BadRequestException` (400).
 | Rule | How it's stored | How it's checked |
 |---|---|---|
 | Total budget | `couple_budget.total_budget` | Set by the couple, `>= 0` |
-| Spent | Not stored | Service: `selected_price` of every task with a package except CANCELLED, plus `external_price` of EXTERNAL_VENDOR tasks |
+| Spent | Not stored | Service: `selected_price` of every task with a package except CANCELLED, plus `external_price` of every task with an external vendor (`external_vendor_name` set: EXTERNAL_VENDOR or COMPLETED) |
 | Estimated cost | `task.estimated_cost` | Planning only, never deducted |
 | Remaining | Not stored | Service: total − spent. Can go below 0, the UI shows "over budget" |
 
@@ -141,6 +141,9 @@ on every booking, cancellation and budget change, and one missed update leaves i
 
 `selected_price` is a snapshot, so the budget never needs the vendor module, and a vendor
 editing a package later doesn't change the couple's budget.
+
+External prices still count after the task is COMPLETED, like marketplace prices count until
+CANCELLED. Otherwise completing an external task would drop its cost from the budget.
 
 ## 5. Default tasks
 
@@ -165,16 +168,18 @@ Indexes:
 - `idx_task_couple_order (couple_user_id, display_order)`: the couple's task list, also serves
   the FK.
 - `uk_couple_budget_couple (couple_user_id)`: one budget per couple, also serves the FK.
-- MySQL adds an index for each vendor FK (`vendor_category_id`, `selected_vendor_package_id`)
-  by itself.
+- `idx_task_category (vendor_category_id)` and `idx_task_package (selected_vendor_package_id)`:
+  named indexes for the vendor FKs (MySQL would add unnamed ones anyway).
 
 DB checks:
 - `chk_task_selected_price`: `selected_price IS NULL OR selected_price >= 0`.
 - `chk_task_estimated_cost`: `estimated_cost IS NULL OR estimated_cost >= 0`.
 - `chk_task_external_price`: `external_price IS NULL OR external_price >= 0`.
-- `chk_task_external`: `(status = 'EXTERNAL_VENDOR' AND external_vendor_name IS NOT NULL)`
-  `OR (status <> 'EXTERNAL_VENDOR' AND external_vendor_name IS NULL AND external_vendor_contact
-  IS NULL AND external_price IS NULL)`.
+- `chk_task_external`: EXTERNAL_VENDOR needs `external_vendor_name`; COMPLETED may keep the
+  external fields (null or set); any other status has all three external fields NULL.
+  `(status = 'EXTERNAL_VENDOR' AND external_vendor_name IS NOT NULL) OR status = 'COMPLETED'`
+  `OR (status NOT IN ('EXTERNAL_VENDOR', 'COMPLETED') AND external_vendor_name IS NULL AND`
+  `external_vendor_contact IS NULL AND external_price IS NULL)`.
 - `chk_couple_budget_total`: `total_budget >= 0`.
 
 No check uses an FK column, so ON DELETE CASCADE on `couple_user_id` is allowed (MySQL forbids
@@ -209,8 +214,11 @@ Timestamps are the real time when each file is written, later than every existin
 - `task.selected_price` (nullable, >= 0) is a snapshot set when the couple selects a package.
   Booking updates it to the agreed price on confirmation (Sprint 2).
 - Remaining budget = `total_budget` − `selected_price` of every task with a package except
-  CANCELLED − `external_price` of EXTERNAL_VENDOR tasks. `estimated_cost` is planning only.
-  Calculated, not stored.
+  CANCELLED − `external_price` of every task with an external vendor. `estimated_cost` is
+  planning only. Calculated, not stored.
+- External vendor on COMPLETED tasks (confirmed by LP, 27 Nov): `external_price` counts for
+  every task with an external vendor (EXTERNAL_VENDOR or COMPLETED), like marketplace prices
+  count until CANCELLED. `chk_task_external` keeps the external vendor details on COMPLETED tasks.
 - Wedding date goes on a couple profile in LP's user module (backlog), not SMW-65. The task model
   doesn't depend on it.
 - The couple sets COMPLETED: CONFIRMED → COMPLETED (no wedding-date check yet, TODO for Sprint 2),
