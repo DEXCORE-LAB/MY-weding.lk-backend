@@ -4,5 +4,6 @@ import org.springframework.data.mongodb.repository.MongoRepository;
 
 import com.startmywedding.modules.forum.document.ForumPost;
 
-public interface ForumPostRepository extends MongoRepository<ForumPost, String> {
+// search() comes from ForumPostRepositoryCustom
+public interface ForumPostRepository extends MongoRepository<ForumPost, String>, ForumPostRepositoryCustom {
 }

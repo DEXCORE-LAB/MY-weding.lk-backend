@@ -1,0 +1,74 @@
+package com.startmywedding.modules.forum.mapper;
+
+import com.startmywedding.modules.forum.document.ForumComment;
+import com.startmywedding.modules.forum.document.ForumPost;
+import com.startmywedding.modules.forum.dto.response.ForumCommentResponse;
+import com.startmywedding.modules.forum.dto.response.ForumPostDetailResponse;
+import com.startmywedding.modules.forum.dto.response.ForumPostSummaryResponse;
+
+// Document to DTO mapping for the forum module
+public final class ForumMapper {
+
+    static final int EXCERPT_LENGTH = 200;
+    private static final String ELLIPSIS = "…";
+
+    private ForumMapper() {
+    }
+
+    public static ForumPostSummaryResponse toSummary(ForumPost post) {
+        return new ForumPostSummaryResponse(
+                post.getId(),
+                post.getTitle(),
+                excerpt(post.getBody()),
+                post.getCategory(),
+                post.getAuthorName(),
+                post.getAuthorRole(),
+                post.getReplyCount(),
+                post.getVoteScore(),
+                post.getCreatedAt());
+    }
+
+    public static ForumPostDetailResponse toDetail(ForumPost post) {
+        return new ForumPostDetailResponse(
+                post.getId(),
+                post.getTitle(),
+                post.getBody(),
+                post.getCategory(),
+                post.getAuthorName(),
+                post.getAuthorRole(),
+                post.getReplyCount(),
+                post.getVoteScore(),
+                post.getCreatedAt());
+    }
+
+    public static ForumCommentResponse toComment(ForumComment comment) {
+        return new ForumCommentResponse(
+                comment.getId(),
+                comment.getBody(),
+                comment.getAuthorName(),
+                comment.getAuthorRole(),
+                comment.getCreatedAt());
+    }
+
+    // About 200 characters on one line, cut at a word, with "…" when shortened
+    public static String excerpt(String body) {
+        if (body == null) {
+            return "";
+        }
+        String text = body.strip().replaceAll("\\s+", " ");
+        if (text.length() <= EXCERPT_LENGTH) {
+            return text;
+        }
+        String cut = text.substring(0, EXCERPT_LENGTH);
+        int lastSpace = cut.lastIndexOf(' ');
+        // Don't leave half a word, unless the first word alone is too long
+        if (text.charAt(EXCERPT_LENGTH) != ' ' && lastSpace > 0) {
+            cut = cut.substring(0, lastSpace);
+        }
+        // Never split an emoji in half
+        if (Character.isHighSurrogate(cut.charAt(cut.length() - 1))) {
+            cut = cut.substring(0, cut.length() - 1);
+        }
+        return cut.replaceAll("[\\s,.;:!?-]+$", "") + ELLIPSIS;
+    }
+}

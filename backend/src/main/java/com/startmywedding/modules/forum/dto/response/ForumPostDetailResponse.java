@@ -1,0 +1,19 @@
+package com.startmywedding.modules.forum.dto.response;
+
+import java.time.Instant;
+
+import com.startmywedding.modules.forum.document.ForumAuthorRole;
+import com.startmywedding.modules.forum.document.ForumCategory;
+
+// GET /forum/posts/{id}: same as the summary, with the full body instead of the excerpt
+public record ForumPostDetailResponse(
+        String id,
+        String title,
+        String body,
+        ForumCategory category,
+        String authorName,
+        ForumAuthorRole authorRole,
+        int replyCount,
+        int voteScore,
+        Instant createdAt) {
+}
