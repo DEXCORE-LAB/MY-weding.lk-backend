@@ -3,6 +3,8 @@ package com.startmywedding.modules.forum.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -11,6 +13,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -99,20 +102,45 @@ class DevForumSeederTest {
         for (ForumPost post : postRepository.findAll()) {
             if (post.getCategory() == ForumCategory.VENDOR_DISCUSSIONS) {
                 assertThat(post.getAuthorRole()).isEqualTo(ForumAuthorRole.VENDOR);
-                assertThat(post.getAuthorName()).startsWith("Demo Vendor 0");
-                assertThat(post.getAuthorId()).isBetween(101L, 104L);
+                assertThat(post.getAuthorName()).isEqualTo(vendorName(post.getAuthorId() - 100));
             } else {
                 assertThat(post.getAuthorRole()).isEqualTo(ForumAuthorRole.COUPLE);
                 assertThat(post.getAuthorName()).isEqualTo("Demo Couple");
                 assertThat(post.getAuthorId()).isEqualTo(100L);
             }
         }
+        // Caterer, photographer, decorator and band start the vendor discussions
+        assertThat(postRepository.findAll().stream()
+                .filter(p -> p.getCategory() == ForumCategory.VENDOR_DISCUSSIONS)
+                .map(ForumPost::getAuthorId))
+                .containsExactlyInAnyOrder(112L, 104L, 109L, 118L);
         assertThat(commentRepository.findAll()).allSatisfy(c -> {
-            assertThat(c.getAuthorName()).isIn("Demo Couple", "Demo Vendor 01", "Demo Vendor 02",
-                    "Demo Vendor 03", "Demo Vendor 04");
-            assertThat(c.getAuthorRole()).isEqualTo(
-                    c.getAuthorName().equals("Demo Couple") ? ForumAuthorRole.COUPLE : ForumAuthorRole.VENDOR);
+            if (c.getAuthorRole() == ForumAuthorRole.COUPLE) {
+                assertThat(c.getAuthorName()).isEqualTo("Demo Couple");
+            } else {
+                assertThat(c.getAuthorName()).isEqualTo(vendorName(c.getAuthorId() - 100));
+            }
         });
+    }
+
+    @Test
+    void onlyApprovedVendorsAreUsedNeverThePendingOnes() {
+        assertThat(DevForumSeeder.vendorNumbers()).containsExactly(1, 4, 5, 9, 10, 12, 13, 14, 17, 18, 19, 24);
+        demoUsersExist();
+        // Even if the pending vendors exist, the seeder must not touch them
+        for (int pending : new int[] { 25, 26 }) {
+            when(userService.findAccountByEmail(DevForumSeeder.vendorEmail(pending))).thenReturn(Optional.of(
+                    account(100L + pending, DevForumSeeder.vendorEmail(pending), Role.VENDOR, vendorName(pending))));
+        }
+
+        seeder.seed();
+
+        verify(userService, never()).findAccountByEmail(DevForumSeeder.vendorEmail(25));
+        verify(userService, never()).findAccountByEmail(DevForumSeeder.vendorEmail(26));
+        Set<Long> pendingIds = Set.of(125L, 126L);
+        assertThat(postRepository.findAll()).noneSatisfy(p -> assertThat(pendingIds).contains(p.getAuthorId()));
+        assertThat(commentRepository.findAll()).noneSatisfy(c -> assertThat(pendingIds).contains(c.getAuthorId()));
+        assertThat(postRepository.count()).isEqualTo(16);
     }
 
     @Test
@@ -177,7 +205,7 @@ class DevForumSeederTest {
     @Test
     void oneMissingVendorMeansNoSeed() {
         demoUsersExist();
-        when(userService.findAccountByEmail(DevForumSeeder.vendorEmail(4))).thenReturn(Optional.empty());
+        when(userService.findAccountByEmail(DevForumSeeder.vendorEmail(24))).thenReturn(Optional.empty());
 
         seeder.seed();
 
@@ -200,11 +228,16 @@ class DevForumSeederTest {
     private void demoUsersExist() {
         when(userService.findAccountByEmail(DevForumSeeder.COUPLE_EMAIL))
                 .thenReturn(Optional.of(account(100L, DevForumSeeder.COUPLE_EMAIL, Role.COUPLE, "Demo Couple")));
-        for (int i = 1; i <= DevForumSeeder.VENDOR_COUNT; i++) {
-            String email = DevForumSeeder.vendorEmail(i);
+        // The 12 approved vendors the demo data uses; user id = 100 + vendor number
+        for (int number : DevForumSeeder.vendorNumbers()) {
+            String email = DevForumSeeder.vendorEmail(number);
             when(userService.findAccountByEmail(email)).thenReturn(Optional.of(
-                    account(100L + i, email, Role.VENDOR, String.format("Demo Vendor %02d", i))));
+                    account(100L + number, email, Role.VENDOR, vendorName(number))));
         }
+    }
+
+    private static String vendorName(long number) {
+        return String.format("Demo Vendor %02d", number);
     }
 
     private static UserAccount account(Long id, String email, Role role, String fullName) {
