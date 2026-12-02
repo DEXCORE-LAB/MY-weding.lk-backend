@@ -60,13 +60,15 @@ public class DevForumSeeder {
     private static final int NAKATH_ASTROLOGY = 24;
 
     private final UserService userService;
+    private final ForumAuthorNames authorNames;
     private final ForumPostRepository postRepository;
     private final ForumCommentRepository commentRepository;
     private final MongoTemplate mongoTemplate;
 
-    public DevForumSeeder(UserService userService, ForumPostRepository postRepository,
+    public DevForumSeeder(UserService userService, ForumAuthorNames authorNames, ForumPostRepository postRepository,
             ForumCommentRepository commentRepository, MongoTemplate mongoTemplate) {
         this.userService = userService;
+        this.authorNames = authorNames;
         this.postRepository = postRepository;
         this.commentRepository = commentRepository;
         this.mongoTemplate = mongoTemplate;
@@ -91,6 +93,7 @@ public class DevForumSeeder {
         if (authors == null) {
             return;
         }
+        Map<Integer, String> names = resolveNames(authors);
 
         Instant now = Instant.now().truncatedTo(ChronoUnit.MINUTES);
         int comments = 0;
@@ -100,7 +103,10 @@ public class DevForumSeeder {
             post.setTitle(demo.title());
             post.setBody(demo.body());
             post.setCategory(demo.category());
-            setAuthor(post, authors.get(demo.author()));
+            UserAccount postAuthor = authors.get(demo.author());
+            post.setAuthorId(postAuthor.id());
+            post.setAuthorName(names.get(demo.author()));
+            post.setAuthorRole(toForumRole(postAuthor.role()));
             post.setReplyCount(demo.comments().size());
             post.setVoteScore(demo.voteScore());
             ForumPost saved = postRepository.save(post);
@@ -113,7 +119,7 @@ public class DevForumSeeder {
                 comment.setBody(demoComment.body());
                 UserAccount author = authors.get(demoComment.author());
                 comment.setAuthorId(author.id());
-                comment.setAuthorName(author.fullName());
+                comment.setAuthorName(names.get(demoComment.author()));
                 comment.setAuthorRole(toForumRole(author.role()));
                 ForumComment savedComment = commentRepository.save(comment);
                 // A few hours apart, always after the post
@@ -166,10 +172,21 @@ public class DevForumSeeder {
         }
     }
 
-    private static void setAuthor(ForumPost post, UserAccount author) {
-        post.setAuthorId(author.id());
-        post.setAuthorName(author.fullName());
-        post.setAuthorRole(toForumRole(author.role()));
+    // One lookup per author; a vendor without a business profile keeps their user name (a warning, still seeded)
+    private Map<Integer, String> resolveNames(Map<Integer, UserAccount> authors) {
+        Map<Integer, String> names = new LinkedHashMap<>();
+        List<String> fallbacks = new ArrayList<>();
+        authors.forEach((number, account) -> {
+            ForumAuthorNames.AuthorName name = authorNames.resolve(account);
+            names.put(number, name.name());
+            if (name.fallback()) {
+                fallbacks.add(account.email());
+            }
+        });
+        if (!fallbacks.isEmpty()) {
+            log.warn("Demo vendors without a business profile ({}), their user name is shown instead", fallbacks);
+        }
+        return names;
     }
 
     private static ForumAuthorRole toForumRole(Role role) {

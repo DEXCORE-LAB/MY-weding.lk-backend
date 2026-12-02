@@ -37,6 +37,7 @@ import com.startmywedding.modules.forum.repository.ForumCommentRepository;
 import com.startmywedding.modules.forum.repository.ForumPostRepository;
 import com.startmywedding.modules.user.dto.UserAccount;
 import com.startmywedding.modules.user.service.UserService;
+import com.startmywedding.modules.vendor.service.VendorQueryService;
 
 // Runs the seeder against a throwaway Mongo; UserService is a mock, so no MySQL is needed
 @DataMongoTest
@@ -58,6 +59,7 @@ class DevForumSeederTest {
     private MongoTemplate mongoTemplate;
 
     private UserService userService;
+    private VendorQueryService vendorQueryService;
     private DevForumSeeder seeder;
 
     @BeforeEach
@@ -65,8 +67,10 @@ class DevForumSeederTest {
         commentRepository.deleteAll();
         postRepository.deleteAll();
         userService = mock(UserService.class);
+        vendorQueryService = mock(VendorQueryService.class);
         // Built by hand, so @Profile("dev") and the startup event aren't needed here
-        seeder = new DevForumSeeder(userService, postRepository, commentRepository, mongoTemplate);
+        seeder = new DevForumSeeder(userService, new ForumAuthorNames(vendorQueryService), postRepository,
+                commentRepository, mongoTemplate);
     }
 
     @Test
@@ -94,7 +98,7 @@ class DevForumSeederTest {
     }
 
     @Test
-    void authorsComeFromTheDemoUsers() {
+    void authorsComeFromTheDemoUsersAndVendorsShowTheirBusinessName() {
         demoUsersExist();
 
         seeder.seed();
@@ -102,7 +106,7 @@ class DevForumSeederTest {
         for (ForumPost post : postRepository.findAll()) {
             if (post.getCategory() == ForumCategory.VENDOR_DISCUSSIONS) {
                 assertThat(post.getAuthorRole()).isEqualTo(ForumAuthorRole.VENDOR);
-                assertThat(post.getAuthorName()).isEqualTo(vendorName(post.getAuthorId() - 100));
+                assertThat(post.getAuthorName()).isEqualTo(businessName(post.getAuthorId() - 100));
             } else {
                 assertThat(post.getAuthorRole()).isEqualTo(ForumAuthorRole.COUPLE);
                 assertThat(post.getAuthorName()).isEqualTo("Demo Couple");
@@ -118,9 +122,27 @@ class DevForumSeederTest {
             if (c.getAuthorRole() == ForumAuthorRole.COUPLE) {
                 assertThat(c.getAuthorName()).isEqualTo("Demo Couple");
             } else {
-                assertThat(c.getAuthorName()).isEqualTo(vendorName(c.getAuthorId() - 100));
+                assertThat(c.getAuthorName()).isEqualTo(businessName(c.getAuthorId() - 100));
             }
         });
+        // Couples never need a vendor lookup
+        verify(vendorQueryService, never()).findBusinessNameByUserId(100L);
+    }
+
+    @Test
+    void vendorWithoutABusinessProfileKeepsTheUserNameAndIsStillSeeded() {
+        demoUsersExist();
+        when(vendorQueryService.findBusinessNameByUserId(112L)).thenReturn(Optional.empty());
+
+        seeder.seed();
+
+        assertThat(postRepository.count()).isEqualTo(16);
+        assertThat(postRepository.findAll()).filteredOn(p -> p.getAuthorId() == 112L).isNotEmpty()
+                .allSatisfy(p -> assertThat(p.getAuthorName()).isEqualTo(vendorName(12)));
+        // Everyone else still gets their business name
+        assertThat(commentRepository.findAll())
+                .filteredOn(c -> c.getAuthorRole() == ForumAuthorRole.VENDOR && c.getAuthorId() != 112L)
+                .allSatisfy(c -> assertThat(c.getAuthorName()).isEqualTo(businessName(c.getAuthorId() - 100)));
     }
 
     @Test
@@ -189,7 +211,7 @@ class DevForumSeederTest {
 
         assertThat(postRepository.count()).isEqualTo(1);
         assertThat(commentRepository.count()).isZero();
-        verifyNoInteractions(userService);
+        verifyNoInteractions(userService, vendorQueryService);
     }
 
     @Test
@@ -233,11 +255,19 @@ class DevForumSeederTest {
             String email = DevForumSeeder.vendorEmail(number);
             when(userService.findAccountByEmail(email)).thenReturn(Optional.of(
                     account(100L + number, email, Role.VENDOR, vendorName(number))));
+            when(vendorQueryService.findBusinessNameByUserId(100L + number))
+                    .thenReturn(Optional.of(businessName(number)));
         }
     }
 
+    // User name of a demo vendor
     private static String vendorName(long number) {
         return String.format("Demo Vendor %02d", number);
+    }
+
+    // Business name of a demo vendor
+    private static String businessName(long number) {
+        return String.format("Business %02d", number);
     }
 
     private static UserAccount account(Long id, String email, Role role, String fullName) {
