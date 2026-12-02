@@ -62,6 +62,10 @@ services:
       # Service name, localhost would be the container itself
       MAIL_HOST: mailpit
       MAIL_PORT: 1025
+      # Dev seed accounts, optional (empty = seeders skip them)
+      DEMO_VENDOR_PASSWORD: ${DEMO_VENDOR_PASSWORD:-}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
     ports:
       - "8080:8080"
 
