@@ -304,6 +304,27 @@ class VendorQueryServiceTest {
         }
     }
 
+    // ---- business name by user (used by the forum) ----
+
+    @Test
+    void businessNameIsFoundByUserIdForAnyStatus() {
+        Vendor approved = saveVendor("Approved Hall", "RECEPTION_HALL", District.COLOMBO, VendorStatus.APPROVED);
+        Vendor pending = saveVendor("Pending Studio", "PHOTOGRAPHER", District.KANDY, VendorStatus.PENDING);
+        clear();
+
+        assertThat(service.findBusinessNameByUserId(approved.getUserId())).contains("Approved Hall");
+        assertThat(service.findBusinessNameByUserId(pending.getUserId())).contains("Pending Studio");
+    }
+
+    @Test
+    void businessNameIsEmptyForAUserWithoutAVendorProfile() {
+        Long couple = insertUser("COUPLE");
+        clear();
+
+        assertThat(service.findBusinessNameByUserId(couple)).isEmpty();
+        assertThat(service.findBusinessNameByUserId(999_999L)).isEmpty();
+    }
+
     // ---- helpers ----
 
     private PageResponse<VendorSummaryResponse> list(String category, District district, BigDecimal min,

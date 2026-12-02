@@ -3,6 +3,7 @@ package com.startmywedding.modules.vendor.service;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.stream.Collectors;
 
 import org.springframework.data.domain.Page;
@@ -115,5 +116,10 @@ public class VendorQueryService {
                 .map(p -> VendorMapper.toPackage(p, valuesByPackage.getOrDefault(p.getId(), List.of())))
                 .toList();
         return VendorMapper.toDetail(vendor, packageResponses);
+    }
+
+    // Business name of the vendor owned by this user, any status; empty if they have no vendor profile.
+    public Optional<String> findBusinessNameByUserId(Long userId) {
+        return vendorRepository.findByUserId(userId).map(Vendor::getBusinessName);
     }
 }
