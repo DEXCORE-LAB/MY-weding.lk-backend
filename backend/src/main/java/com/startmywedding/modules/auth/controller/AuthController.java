@@ -15,8 +15,10 @@ import org.springframework.web.bind.annotation.RestController;
 import com.startmywedding.common.config.OpenApiConfig;
 import com.startmywedding.common.security.AuthenticatedUser;
 import com.startmywedding.common.security.Role;
+import com.startmywedding.modules.auth.dto.request.ForgotPasswordRequest;
 import com.startmywedding.modules.auth.dto.request.LoginRequest;
 import com.startmywedding.modules.auth.dto.request.RegisterRequest;
+import com.startmywedding.modules.auth.dto.request.ResetPasswordRequest;
 import com.startmywedding.modules.auth.dto.response.AccessTokenResponse;
 import com.startmywedding.modules.auth.dto.response.LoginResponse;
 import com.startmywedding.modules.auth.service.AuthService;
@@ -82,6 +84,20 @@ public class AuthController {
         return ResponseEntity.noContent()
                 .header(HttpHeaders.SET_COOKIE, refreshTokenCookies.clear().toString())
                 .build();
+    }
+
+    @Operation(summary = "Email a password reset link. Always 204, even for unknown emails")
+    @PostMapping("/forgot-password")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void forgotPassword(@Valid @RequestBody ForgotPasswordRequest request) {
+        authService.forgotPassword(request.email());
+    }
+
+    @Operation(summary = "Set a new password with the token from the email; logs out every session")
+    @PostMapping("/reset-password")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void resetPassword(@Valid @RequestBody ResetPasswordRequest request) {
+        authService.resetPassword(request.token(), request.newPassword());
     }
 
     @Operation(summary = "The logged-in user")

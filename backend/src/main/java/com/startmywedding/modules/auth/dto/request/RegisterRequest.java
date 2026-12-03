@@ -1,5 +1,7 @@
 package com.startmywedding.modules.auth.dto.request;
 
+import com.startmywedding.common.validation.MaxUtf8Bytes;
+
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
@@ -14,6 +16,8 @@ public record RegisterRequest(
 
         @NotBlank
         @Size(min = 8, max = 72)
+        // BCrypt limit: 72 bytes, not characters (é is 2 bytes, an emoji 4)
+        @MaxUtf8Bytes(72)
         @Pattern(regexp = "^(?=.*[A-Za-z])(?=.*\\d).+$", message = "must contain at least one letter and one number")
         String password,
 

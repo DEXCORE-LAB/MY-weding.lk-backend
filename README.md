@@ -65,6 +65,9 @@ The dev profile sends every email to Mailpit, a local fake mail server. Start it
 `docker compose up -d mailpit` and read the emails at http://localhost:8025.
 See `docs/backend/email-guide.md`.
 
+Links in emails (e.g. password reset) point to `FRONTEND_URL`, which defaults to
+http://localhost:5173 in dev. Set it in `.env` only if your frontend runs elsewhere.
+
 ## URLs
 
 - Health check: http://localhost:8080/api/v1/health

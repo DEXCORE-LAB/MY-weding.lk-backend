@@ -4,25 +4,35 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.time.Duration;
+import java.util.Map;
 import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
+import com.startmywedding.common.email.EmailService;
+import com.startmywedding.common.exception.BadRequestException;
 import com.startmywedding.common.exception.ForbiddenException;
 import com.startmywedding.common.exception.UnauthorizedException;
 import com.startmywedding.common.security.AuthenticatedUser;
 import com.startmywedding.common.security.JwtProperties;
 import com.startmywedding.common.security.JwtService;
 import com.startmywedding.common.security.Role;
+import com.startmywedding.modules.auth.config.AuthProperties;
 import com.startmywedding.modules.auth.dto.request.LoginRequest;
 import com.startmywedding.modules.auth.dto.request.RegisterRequest;
 import com.startmywedding.modules.user.dto.UserAccount;
@@ -40,8 +50,11 @@ class AuthServiceTest {
     private final JwtService jwtService = new JwtService(new JwtProperties(TEST_SECRET, Duration.ofMinutes(15)));
     private final UserService userService = mock(UserService.class);
     private final RefreshTokenService refreshTokenService = mock(RefreshTokenService.class);
-    private final AuthService authService = new AuthService(userService, refreshTokenService, jwtService,
-            passwordEncoder);
+    private final PasswordResetService passwordResetService = mock(PasswordResetService.class);
+    private final EmailService emailService = mock(EmailService.class);
+    private final AuthProperties authProperties = new AuthProperties(Duration.ofDays(7), false, Duration.ofMinutes(30));
+    private final AuthService authService = new AuthService(userService, refreshTokenService, passwordResetService,
+            emailService, jwtService, passwordEncoder, authProperties, "http://localhost:5173");
 
     private final String passwordHash = passwordEncoder.encode("Password1");
 
@@ -136,6 +149,109 @@ class AuthServiceTest {
         assertThatThrownBy(() -> authService.refresh("bad"))
                 .isInstanceOf(UnauthorizedException.class)
                 .hasMessage("Invalid or expired refresh token");
+    }
+
+    // ---- forgot password ----
+
+    @Test
+    void forgotPasswordForUnknownEmailDoesNothing() {
+        when(userService.findAccountByEmail("nobody@example.com")).thenReturn(Optional.empty());
+
+        authService.forgotPassword("nobody@example.com");
+
+        verifyNoInteractions(passwordResetService, emailService);
+    }
+
+    @Test
+    void forgotPasswordForDisabledAccountDoesNothing() {
+        when(userService.findAccountByEmail("couple@example.com")).thenReturn(Optional.of(account(false)));
+
+        authService.forgotPassword("couple@example.com");
+
+        verifyNoInteractions(passwordResetService, emailService);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void forgotPasswordForActiveUserEmailsALinkWithTheToken() {
+        when(userService.findAccountByEmail("couple@example.com")).thenReturn(Optional.of(account(true)));
+        when(passwordResetService.createToken(1L)).thenReturn("raw-reset-token");
+
+        authService.forgotPassword("couple@example.com");
+
+        ArgumentCaptor<Map<String, Object>> model = ArgumentCaptor.forClass(Map.class);
+        verify(emailService).send(eq("couple@example.com"), eq("Reset your Start My Wedding password"),
+                eq("password-reset"), model.capture());
+        assertThat(model.getValue())
+                .containsEntry("fullName", "Nimal Perera")
+                .containsEntry("resetLink", "http://localhost:5173/reset-password?token=raw-reset-token")
+                .containsEntry("expiresInMinutes", 30L);
+    }
+
+    @Test
+    void forgotPasswordStillEndsNormallyWhenTheEmailFails() {
+        when(userService.findAccountByEmail("couple@example.com")).thenReturn(Optional.of(account(true)));
+        when(passwordResetService.createToken(1L)).thenReturn("raw-reset-token");
+        doThrow(new IllegalStateException("SMTP down")).when(emailService).send(anyString(), anyString(),
+                anyString(), any());
+
+        authService.forgotPassword("couple@example.com");
+
+        verify(passwordResetService).createToken(1L);
+    }
+
+    @Test
+    void resetLinkHandlesATrailingSlashInTheFrontendUrl() {
+        AuthService withSlash = new AuthService(userService, refreshTokenService, passwordResetService,
+                emailService, jwtService, passwordEncoder, authProperties, "https://smw.example/");
+        when(userService.findAccountByEmail("couple@example.com")).thenReturn(Optional.of(account(true)));
+        when(passwordResetService.createToken(1L)).thenReturn("abc_-XYZ");
+
+        withSlash.forgotPassword("couple@example.com");
+
+        verify(emailService).send(anyString(), anyString(), anyString(),
+                eq(Map.of("fullName", "Nimal Perera",
+                        "resetLink", "https://smw.example/reset-password?token=abc_-XYZ",
+                        "expiresInMinutes", 30L)));
+    }
+
+    // ---- reset password ----
+
+    @Test
+    void resetPasswordChangesItThenLogsOutEverywhere() {
+        when(passwordResetService.consume("raw-reset-token")).thenReturn(1L);
+        when(userService.findAccountById(1L)).thenReturn(Optional.of(account(true)));
+
+        authService.resetPassword("raw-reset-token", "NewPassword2");
+
+        InOrder order = inOrder(passwordResetService, userService, refreshTokenService);
+        order.verify(passwordResetService).consume("raw-reset-token");
+        order.verify(userService).changePassword(1L, "NewPassword2");
+        order.verify(refreshTokenService).revokeAllForUser(1L);
+    }
+
+    @Test
+    void resetPasswordWithBadTokenChangesNothing() {
+        when(passwordResetService.consume("bad"))
+                .thenThrow(new BadRequestException(PasswordResetService.INVALID_RESET_LINK));
+
+        assertThatThrownBy(() -> authService.resetPassword("bad", "NewPassword2"))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessage("This reset link is invalid or has expired");
+        verify(userService, never()).changePassword(anyLong(), anyString());
+        verifyNoInteractions(refreshTokenService);
+    }
+
+    @Test
+    void resetPasswordForDisabledAccountIsRejectedWithTheSameMessage() {
+        when(passwordResetService.consume("raw-reset-token")).thenReturn(1L);
+        when(userService.findAccountById(1L)).thenReturn(Optional.of(account(false)));
+
+        assertThatThrownBy(() -> authService.resetPassword("raw-reset-token", "NewPassword2"))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessage(PasswordResetService.INVALID_RESET_LINK);
+        verify(userService, never()).changePassword(anyLong(), anyString());
+        verifyNoInteractions(refreshTokenService);
     }
 
     // ---- register ----
