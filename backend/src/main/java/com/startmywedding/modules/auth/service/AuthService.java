@@ -19,6 +19,7 @@ import com.startmywedding.common.exception.ForbiddenException;
 import com.startmywedding.common.exception.UnauthorizedException;
 import com.startmywedding.common.security.JwtService;
 import com.startmywedding.common.security.Role;
+import com.startmywedding.common.security.SecurityErrorHandler;
 import com.startmywedding.modules.auth.config.AuthProperties;
 import com.startmywedding.modules.auth.dto.request.LoginRequest;
 import com.startmywedding.modules.auth.dto.request.RegisterRequest;
@@ -193,6 +194,46 @@ public class AuthService {
         } catch (RuntimeException ex) {
             log.warn("Verification email for user {} failed: {}", userId, ex.getClass().getSimpleName());
         }
+    }
+
+    /**
+     * Verifies the email of the link's owner. Already verified → nothing to do (the caller answers 204).
+     * Unknown, used or expired links and disabled accounts → 400.
+     */
+    @Transactional
+    public void verifyEmail(String rawToken) {
+        Long userId = emailVerificationService.findUserId(rawToken)
+                .orElseThrow(() -> new BadRequestException(EmailVerificationService.INVALID_VERIFICATION_LINK));
+
+        // Same rule as password reset: a disabled account can't change anything
+        boolean active = userService.findAccountById(userId).map(UserAccount::active).orElse(false);
+        if (!active) {
+            throw new BadRequestException(EmailVerificationService.INVALID_VERIFICATION_LINK);
+        }
+        // Clicked twice, or opened an old link after verifying: not an error
+        if (userService.getById(userId).emailVerified()) {
+            return;
+        }
+
+        emailVerificationService.consume(rawToken);
+        userService.markEmailVerified(userId);
+        log.info("Email verified for user {}", userId);
+    }
+
+    /**
+     * Logged-in user asks for a new link. Already verified → no email. Older links stop working.
+     */
+    public void resendVerification(Long userId) {
+        UserAccount user = userService.findAccountById(userId)
+                .orElseThrow(() -> new UnauthorizedException(SecurityErrorHandler.AUTHENTICATION_REQUIRED_MESSAGE));
+        // Their access token may still work for a few minutes after being disabled
+        if (!user.active()) {
+            throw new ForbiddenException(ACCOUNT_DISABLED);
+        }
+        if (userService.getById(userId).emailVerified()) {
+            return;
+        }
+        sendVerificationEmail(user.id(), user.email(), user.fullName());
     }
 
     // e.g. http://localhost:5173/reset-password?token=abc

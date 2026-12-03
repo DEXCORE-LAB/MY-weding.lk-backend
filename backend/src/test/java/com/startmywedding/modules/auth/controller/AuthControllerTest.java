@@ -43,6 +43,7 @@ import com.startmywedding.modules.auth.config.AuthConfig;
 import com.startmywedding.modules.auth.dto.response.AccessTokenResponse;
 import com.startmywedding.modules.auth.dto.response.LoginResponse;
 import com.startmywedding.modules.auth.service.AuthService;
+import com.startmywedding.modules.auth.service.EmailVerificationService;
 import com.startmywedding.modules.auth.service.PasswordResetService;
 import com.startmywedding.modules.auth.service.RefreshTokenCookies;
 import com.startmywedding.modules.user.dto.response.UserResponse;
@@ -355,6 +356,76 @@ class AuthControllerTest {
     void passwordResetPathsArePostOnly() throws Exception {
         mockMvc.perform(get("/api/v1/auth/forgot-password")).andExpect(status().isUnauthorized());
         mockMvc.perform(get("/api/v1/auth/reset-password")).andExpect(status().isUnauthorized());
+    }
+
+    // ---- verify email ----
+
+    @Test
+    void verifyEmailReturns204WithoutALogin() throws Exception {
+        mockMvc.perform(post("/api/v1/auth/verify-email").contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"token": "raw-verify-token"}
+                        """))
+                .andExpect(status().isNoContent())
+                .andExpect(content().string(""));
+        verify(authService).verifyEmail("raw-verify-token");
+    }
+
+    @Test
+    void verifyEmailWithoutTokenReturns400() throws Exception {
+        mockMvc.perform(post("/api/v1/auth/verify-email").contentType(MediaType.APPLICATION_JSON)
+                .content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors[*].field").value(hasItems("token")));
+        verifyNoInteractions(authService);
+    }
+
+    @Test
+    void verifyEmailWithInvalidLinkReturns400WithMessage() throws Exception {
+        doThrow(new BadRequestException(EmailVerificationService.INVALID_VERIFICATION_LINK))
+                .when(authService).verifyEmail("used-token");
+
+        mockMvc.perform(post("/api/v1/auth/verify-email").contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"token": "used-token"}
+                        """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("This verification link is invalid or has expired"));
+    }
+
+    @Test
+    void verifyEmailIsPostOnly() throws Exception {
+        mockMvc.perform(get("/api/v1/auth/verify-email")).andExpect(status().isUnauthorized());
+    }
+
+    // ---- resend verification ----
+
+    @Test
+    void resendVerificationNeedsALogin() throws Exception {
+        mockMvc.perform(post("/api/v1/auth/resend-verification"))
+                .andExpect(status().isUnauthorized());
+        verifyNoInteractions(authService);
+    }
+
+    @Test
+    void resendVerificationUsesTheLoggedInUser() throws Exception {
+        String token = jwtService.generateAccessToken(5L, "couple@example.com", Role.COUPLE);
+
+        mockMvc.perform(post("/api/v1/auth/resend-verification")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isNoContent());
+        // The user comes from the token; there's no body to fake someone else's email
+        verify(authService).resendVerification(5L);
+    }
+
+    @Test
+    void meShowsEmailVerifiedForTheFrontendBanner() throws Exception {
+        when(authService.me(5L)).thenReturn(user(5L, "couple@example.com", Role.COUPLE));
+        String token = jwtService.generateAccessToken(5L, "couple@example.com", Role.COUPLE);
+
+        mockMvc.perform(get("/api/v1/auth/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.emailVerified").value(false));
     }
 
     private static UserResponse user(Long id, String email, Role role) {
