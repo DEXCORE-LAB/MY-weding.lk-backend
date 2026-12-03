@@ -5,12 +5,16 @@ import static org.hamcrest.Matchers.hasItems;
 import static org.hamcrest.Matchers.not;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -27,6 +31,7 @@ import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
+import com.startmywedding.common.exception.BadRequestException;
 import com.startmywedding.common.exception.DuplicateResourceException;
 import com.startmywedding.common.exception.ForbiddenException;
 import com.startmywedding.common.exception.UnauthorizedException;
@@ -38,6 +43,7 @@ import com.startmywedding.modules.auth.config.AuthConfig;
 import com.startmywedding.modules.auth.dto.response.AccessTokenResponse;
 import com.startmywedding.modules.auth.dto.response.LoginResponse;
 import com.startmywedding.modules.auth.service.AuthService;
+import com.startmywedding.modules.auth.service.PasswordResetService;
 import com.startmywedding.modules.auth.service.RefreshTokenCookies;
 import com.startmywedding.modules.user.dto.response.UserResponse;
 
@@ -257,6 +263,98 @@ class AuthControllerTest {
         // Public paths are POST-only, so a GET on them needs a token.
         mockMvc.perform(get("/api/v1/auth/login"))
                 .andExpect(status().isUnauthorized());
+    }
+
+    // ---- forgot password ----
+
+    @Test
+    void forgotPasswordReturns204WithoutAToken() throws Exception {
+        mockMvc.perform(post("/api/v1/auth/forgot-password").contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"email": "nobody@example.com"}
+                        """))
+                .andExpect(status().isNoContent())
+                .andExpect(content().string(""));
+        // Whether the email exists is the service's business; the answer is the same
+        verify(authService).forgotPassword("nobody@example.com");
+    }
+
+    @Test
+    void forgotPasswordWithInvalidEmailReturns400() throws Exception {
+        mockMvc.perform(post("/api/v1/auth/forgot-password").contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"email": "not-an-email"}
+                        """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors[*].field").value(hasItems("email")));
+        verifyNoInteractions(authService);
+    }
+
+    // ---- reset password ----
+
+    @Test
+    void resetPasswordReturns204WithoutAToken() throws Exception {
+        mockMvc.perform(post("/api/v1/auth/reset-password").contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"token": "raw-reset-token", "newPassword": "NewPassword2"}
+                        """))
+                .andExpect(status().isNoContent());
+        verify(authService).resetPassword("raw-reset-token", "NewPassword2");
+    }
+
+    @Test
+    void resetPasswordWithWeakPasswordReturns400() throws Exception {
+        mockMvc.perform(post("/api/v1/auth/reset-password").contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"token": "raw-reset-token", "newPassword": "short"}
+                        """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors[?(@.field == 'newPassword')].message")
+                        .value(hasItems("must contain at least one letter and one number")))
+                .andExpect(jsonPath("$.fieldErrors[*].field").value(hasItems("newPassword")));
+        verify(authService, never()).resetPassword(anyString(), anyString());
+    }
+
+    @Test
+    void resetPasswordOver72BytesReturns400() throws Exception {
+        mockMvc.perform(post("/api/v1/auth/reset-password").contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"token": "raw-reset-token", "newPassword": "%s"}
+                        """.formatted("a1" + "ශ".repeat(28))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors[?(@.field == 'newPassword')].message")
+                        .value(hasItems("must be at most 72 bytes")));
+        verifyNoInteractions(authService);
+    }
+
+    @Test
+    void resetPasswordWithoutTokenReturns400() throws Exception {
+        mockMvc.perform(post("/api/v1/auth/reset-password").contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"newPassword": "NewPassword2"}
+                        """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors[*].field").value(hasItems("token")));
+        verifyNoInteractions(authService);
+    }
+
+    @Test
+    void resetPasswordWithInvalidLinkReturns400WithMessage() throws Exception {
+        doThrow(new BadRequestException(PasswordResetService.INVALID_RESET_LINK))
+                .when(authService).resetPassword("used-token", "NewPassword2");
+
+        mockMvc.perform(post("/api/v1/auth/reset-password").contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"token": "used-token", "newPassword": "NewPassword2"}
+                        """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("This reset link is invalid or has expired"));
+    }
+
+    @Test
+    void passwordResetPathsArePostOnly() throws Exception {
+        mockMvc.perform(get("/api/v1/auth/forgot-password")).andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/v1/auth/reset-password")).andExpect(status().isUnauthorized());
     }
 
     private static UserResponse user(Long id, String email, Role role) {
