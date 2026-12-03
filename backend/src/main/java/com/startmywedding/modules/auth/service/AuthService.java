@@ -19,6 +19,7 @@ import com.startmywedding.common.exception.ForbiddenException;
 import com.startmywedding.common.exception.UnauthorizedException;
 import com.startmywedding.common.security.JwtService;
 import com.startmywedding.common.security.Role;
+import com.startmywedding.common.security.SecurityErrorHandler;
 import com.startmywedding.modules.auth.config.AuthProperties;
 import com.startmywedding.modules.auth.dto.request.LoginRequest;
 import com.startmywedding.modules.auth.dto.request.RegisterRequest;
@@ -37,6 +38,8 @@ public class AuthService {
 
     static final String RESET_EMAIL_SUBJECT = "Reset your Start My Wedding password";
     static final String RESET_EMAIL_TEMPLATE = "password-reset";
+    static final String VERIFY_EMAIL_SUBJECT = "Verify your email for Start My Wedding";
+    static final String VERIFY_EMAIL_TEMPLATE = "verify-email";
 
     private static final Logger log = LoggerFactory.getLogger(AuthService.class);
     private static final int MAX_PASSWORD_BYTES = 72;
@@ -44,6 +47,7 @@ public class AuthService {
     private final UserService userService;
     private final RefreshTokenService refreshTokenService;
     private final PasswordResetService passwordResetService;
+    private final EmailVerificationService emailVerificationService;
     private final EmailService emailService;
     private final JwtService jwtService;
     private final PasswordEncoder passwordEncoder;
@@ -54,12 +58,14 @@ public class AuthService {
     private final String dummyPasswordHash;
 
     public AuthService(UserService userService, RefreshTokenService refreshTokenService,
-            PasswordResetService passwordResetService, EmailService emailService, JwtService jwtService,
+            PasswordResetService passwordResetService, EmailVerificationService emailVerificationService,
+            EmailService emailService, JwtService jwtService,
             PasswordEncoder passwordEncoder, AuthProperties properties,
             @Value("${app.frontend-url}") String frontendUrl) {
         this.userService = userService;
         this.refreshTokenService = refreshTokenService;
         this.passwordResetService = passwordResetService;
+        this.emailVerificationService = emailVerificationService;
         this.emailService = emailService;
         this.jwtService = jwtService;
         this.passwordEncoder = passwordEncoder;
@@ -68,12 +74,18 @@ public class AuthService {
         this.dummyPasswordHash = passwordEncoder.encode(UUID.randomUUID().toString());
     }
 
+    /**
+     * No @Transactional: createUser has committed the user before the verification email is made.
+     */
     public UserResponse register(RegisterRequest request, Role role) {
         // Admins are never created through registration.
         if (role == Role.ADMIN) {
             throw new IllegalArgumentException("Admins can't register");
         }
-        return userService.createUser(request.email(), request.password(), request.fullName(), request.phone(), role);
+        UserResponse user = userService.createUser(request.email(), request.password(), request.fullName(),
+                request.phone(), role);
+        sendVerificationEmail(user.id(), user.email(), user.fullName());
+        return user;
     }
 
     @Transactional
@@ -170,10 +182,68 @@ public class AuthService {
         log.info("Password reset for user {}; all sessions revoked", userId);
     }
 
+    // Never fails the caller: the account exists either way, and the user can ask for a new link
+    private void sendVerificationEmail(Long userId, String email, String fullName) {
+        try {
+            String rawToken = emailVerificationService.createToken(userId);
+            emailService.send(email, VERIFY_EMAIL_SUBJECT, VERIFY_EMAIL_TEMPLATE, Map.of(
+                    "fullName", fullName,
+                    "verifyLink", frontendLink("/verify-email", rawToken),
+                    "expiresInHours", properties.emailVerificationTokenExpiration().toHours()));
+            log.info("Verification email requested for user {}", userId);
+        } catch (RuntimeException ex) {
+            log.warn("Verification email for user {} failed: {}", userId, ex.getClass().getSimpleName());
+        }
+    }
+
+    /**
+     * Verifies the email of the link's owner. Already verified → nothing to do (the caller answers 204).
+     * Unknown, used or expired links and disabled accounts → 400.
+     */
+    @Transactional
+    public void verifyEmail(String rawToken) {
+        Long userId = emailVerificationService.findUserId(rawToken)
+                .orElseThrow(() -> new BadRequestException(EmailVerificationService.INVALID_VERIFICATION_LINK));
+
+        // Same rule as password reset: a disabled account can't change anything
+        boolean active = userService.findAccountById(userId).map(UserAccount::active).orElse(false);
+        if (!active) {
+            throw new BadRequestException(EmailVerificationService.INVALID_VERIFICATION_LINK);
+        }
+        // Clicked twice, or opened an old link after verifying: not an error
+        if (userService.getById(userId).emailVerified()) {
+            return;
+        }
+
+        emailVerificationService.consume(rawToken);
+        userService.markEmailVerified(userId);
+        log.info("Email verified for user {}", userId);
+    }
+
+    /**
+     * Logged-in user asks for a new link. Already verified → no email. Older links stop working.
+     */
+    public void resendVerification(Long userId) {
+        UserAccount user = userService.findAccountById(userId)
+                .orElseThrow(() -> new UnauthorizedException(SecurityErrorHandler.AUTHENTICATION_REQUIRED_MESSAGE));
+        // Their access token may still work for a few minutes after being disabled
+        if (!user.active()) {
+            throw new ForbiddenException(ACCOUNT_DISABLED);
+        }
+        if (userService.getById(userId).emailVerified()) {
+            return;
+        }
+        sendVerificationEmail(user.id(), user.email(), user.fullName());
+    }
+
     // e.g. http://localhost:5173/reset-password?token=abc
     private String resetLink(String rawToken) {
+        return frontendLink("/reset-password", rawToken);
+    }
+
+    private String frontendLink(String path, String rawToken) {
         return UriComponentsBuilder.fromUriString(frontendUrl)
-                .path("/reset-password")
+                .path(path)
                 .queryParam("token", rawToken)
                 .encode()
                 .build()

@@ -86,6 +86,21 @@ public class UserService {
                 new PasswordChangedEvent(user.getId(), user.getEmail(), user.getFullName(), Instant.now()));
     }
 
+    /**
+     * Sets email_verified. Returns true if it changed, false if it was already verified.
+     */
+    @Transactional
+    public boolean markEmailVerified(Long userId) {
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+        if (user.isEmailVerified()) {
+            return false;
+        }
+        user.setEmailVerified(true);
+        userRepository.save(user);
+        return true;
+    }
+
     @Transactional(readOnly = true)
     public Optional<UserAccount> findAccountByEmail(String email) {
         if (email == null) {

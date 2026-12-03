@@ -88,6 +88,7 @@ public class DevVendorSeeder implements ApplicationRunner {
             return;
         }
         if (userService.existsByEmail(vendorEmail(1))) {
+            markDemoAccountsVerified();
             log.info("Demo vendors already exist, skipped");
             return;
         }
@@ -106,6 +107,8 @@ public class DevVendorSeeder implements ApplicationRunner {
         Map<String, VendorCategory> categories = categoryRepository.findAll().stream()
                 .collect(Collectors.toMap(VendorCategory::getCode, c -> c));
         Long coupleId = userService.createUser(DEMO_COUPLE_EMAIL, password, "Demo Couple", null, Role.COUPLE).id();
+        // Demo accounts skip the verify-email step (SMW-51)
+        userService.markEmailVerified(coupleId);
 
         int number = 0;
         Vendor firstPhotographer = null;
@@ -124,11 +127,23 @@ public class DevVendorSeeder implements ApplicationRunner {
                 number, APPROVED.size(), PENDING.size(), DEMO_COUPLE_EMAIL);
     }
 
+    // Demo accounts seeded before SMW-51 are still unverified; does nothing for the rest
+    private void markDemoAccountsVerified() {
+        List<String> emails = new ArrayList<>();
+        for (int i = 1; i <= APPROVED.size() + PENDING.size(); i++) {
+            emails.add(vendorEmail(i));
+        }
+        emails.add(DEMO_COUPLE_EMAIL);
+        emails.forEach(email -> userService.findAccountByEmail(email)
+                .ifPresent(account -> userService.markEmailVerified(account.id())));
+    }
+
     private Vendor createVendor(int number, DemoVendor demo, VendorStatus status,
             Map<String, VendorCategory> categories) {
         String email = vendorEmail(number);
         Long userId = userService.createUser(email, password, String.format("Demo Vendor %02d", number), null,
                 Role.VENDOR).id();
+        userService.markEmailVerified(userId);
 
         VendorCategory category = categories.get(demo.category());
         if (category == null) {

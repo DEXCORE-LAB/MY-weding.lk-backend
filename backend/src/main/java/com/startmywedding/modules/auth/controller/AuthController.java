@@ -19,6 +19,7 @@ import com.startmywedding.modules.auth.dto.request.ForgotPasswordRequest;
 import com.startmywedding.modules.auth.dto.request.LoginRequest;
 import com.startmywedding.modules.auth.dto.request.RegisterRequest;
 import com.startmywedding.modules.auth.dto.request.ResetPasswordRequest;
+import com.startmywedding.modules.auth.dto.request.VerifyEmailRequest;
 import com.startmywedding.modules.auth.dto.response.AccessTokenResponse;
 import com.startmywedding.modules.auth.dto.response.LoginResponse;
 import com.startmywedding.modules.auth.service.AuthService;
@@ -98,6 +99,21 @@ public class AuthController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void resetPassword(@Valid @RequestBody ResetPasswordRequest request) {
         authService.resetPassword(request.token(), request.newPassword());
+    }
+
+    @Operation(summary = "Verify the email with the token from the email; 204 also if it was already verified")
+    @PostMapping("/verify-email")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void verifyEmail(@Valid @RequestBody VerifyEmailRequest request) {
+        authService.verifyEmail(request.token());
+    }
+
+    @Operation(summary = "Email a new verification link to the logged-in user (nothing if already verified)")
+    @SecurityRequirement(name = OpenApiConfig.BEARER_AUTH)
+    @PostMapping("/resend-verification")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void resendVerification(@AuthenticationPrincipal AuthenticatedUser user) {
+        authService.resendVerification(user.id());
     }
 
     @Operation(summary = "The logged-in user")

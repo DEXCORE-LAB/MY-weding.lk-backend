@@ -32,7 +32,7 @@ class PasswordResetServiceTest {
 
     private static final Instant NOW = Instant.parse("2026-12-03T10:00:00Z");
     private static final AuthProperties PROPERTIES = new AuthProperties(Duration.ofDays(7), false,
-            Duration.ofMinutes(30));
+            Duration.ofMinutes(30), Duration.ofHours(24));
 
     private final Map<String, PasswordResetToken> tokensByHash = new HashMap<>();
     private final AtomicLong nextId = new AtomicLong(1);

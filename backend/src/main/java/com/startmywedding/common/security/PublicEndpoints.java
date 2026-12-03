@@ -45,6 +45,9 @@ public final class PublicEndpoints {
             "/api/v1/auth/logout",
             // Password reset (SMW-50): the user isn't logged in, the token in the body is the proof
             "/api/v1/auth/forgot-password",
-            "/api/v1/auth/reset-password"
+            "/api/v1/auth/reset-password",
+            // Email verification (SMW-51): the link can be opened while logged out.
+            // resend-verification is NOT here on purpose: it needs a login.
+            "/api/v1/auth/verify-email"
     };
 }
