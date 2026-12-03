@@ -37,6 +37,8 @@ public class AuthService {
 
     static final String RESET_EMAIL_SUBJECT = "Reset your Start My Wedding password";
     static final String RESET_EMAIL_TEMPLATE = "password-reset";
+    static final String VERIFY_EMAIL_SUBJECT = "Verify your email for Start My Wedding";
+    static final String VERIFY_EMAIL_TEMPLATE = "verify-email";
 
     private static final Logger log = LoggerFactory.getLogger(AuthService.class);
     private static final int MAX_PASSWORD_BYTES = 72;
@@ -44,6 +46,7 @@ public class AuthService {
     private final UserService userService;
     private final RefreshTokenService refreshTokenService;
     private final PasswordResetService passwordResetService;
+    private final EmailVerificationService emailVerificationService;
     private final EmailService emailService;
     private final JwtService jwtService;
     private final PasswordEncoder passwordEncoder;
@@ -54,12 +57,14 @@ public class AuthService {
     private final String dummyPasswordHash;
 
     public AuthService(UserService userService, RefreshTokenService refreshTokenService,
-            PasswordResetService passwordResetService, EmailService emailService, JwtService jwtService,
+            PasswordResetService passwordResetService, EmailVerificationService emailVerificationService,
+            EmailService emailService, JwtService jwtService,
             PasswordEncoder passwordEncoder, AuthProperties properties,
             @Value("${app.frontend-url}") String frontendUrl) {
         this.userService = userService;
         this.refreshTokenService = refreshTokenService;
         this.passwordResetService = passwordResetService;
+        this.emailVerificationService = emailVerificationService;
         this.emailService = emailService;
         this.jwtService = jwtService;
         this.passwordEncoder = passwordEncoder;
@@ -68,12 +73,18 @@ public class AuthService {
         this.dummyPasswordHash = passwordEncoder.encode(UUID.randomUUID().toString());
     }
 
+    /**
+     * No @Transactional: createUser has committed the user before the verification email is made.
+     */
     public UserResponse register(RegisterRequest request, Role role) {
         // Admins are never created through registration.
         if (role == Role.ADMIN) {
             throw new IllegalArgumentException("Admins can't register");
         }
-        return userService.createUser(request.email(), request.password(), request.fullName(), request.phone(), role);
+        UserResponse user = userService.createUser(request.email(), request.password(), request.fullName(),
+                request.phone(), role);
+        sendVerificationEmail(user.id(), user.email(), user.fullName());
+        return user;
     }
 
     @Transactional
@@ -170,10 +181,28 @@ public class AuthService {
         log.info("Password reset for user {}; all sessions revoked", userId);
     }
 
+    // Never fails the caller: the account exists either way, and the user can ask for a new link
+    private void sendVerificationEmail(Long userId, String email, String fullName) {
+        try {
+            String rawToken = emailVerificationService.createToken(userId);
+            emailService.send(email, VERIFY_EMAIL_SUBJECT, VERIFY_EMAIL_TEMPLATE, Map.of(
+                    "fullName", fullName,
+                    "verifyLink", frontendLink("/verify-email", rawToken),
+                    "expiresInHours", properties.emailVerificationTokenExpiration().toHours()));
+            log.info("Verification email requested for user {}", userId);
+        } catch (RuntimeException ex) {
+            log.warn("Verification email for user {} failed: {}", userId, ex.getClass().getSimpleName());
+        }
+    }
+
     // e.g. http://localhost:5173/reset-password?token=abc
     private String resetLink(String rawToken) {
+        return frontendLink("/reset-password", rawToken);
+    }
+
+    private String frontendLink(String path, String rawToken) {
         return UriComponentsBuilder.fromUriString(frontendUrl)
-                .path("/reset-password")
+                .path(path)
                 .queryParam("token", rawToken)
                 .encode()
                 .build()
