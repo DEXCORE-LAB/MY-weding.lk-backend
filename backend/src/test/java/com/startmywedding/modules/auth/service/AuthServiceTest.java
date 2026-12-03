@@ -17,12 +17,14 @@ import org.junit.jupiter.api.Test;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
+import com.startmywedding.common.email.EmailService;
 import com.startmywedding.common.exception.ForbiddenException;
 import com.startmywedding.common.exception.UnauthorizedException;
 import com.startmywedding.common.security.AuthenticatedUser;
 import com.startmywedding.common.security.JwtProperties;
 import com.startmywedding.common.security.JwtService;
 import com.startmywedding.common.security.Role;
+import com.startmywedding.modules.auth.config.AuthProperties;
 import com.startmywedding.modules.auth.dto.request.LoginRequest;
 import com.startmywedding.modules.auth.dto.request.RegisterRequest;
 import com.startmywedding.modules.user.dto.UserAccount;
@@ -40,8 +42,11 @@ class AuthServiceTest {
     private final JwtService jwtService = new JwtService(new JwtProperties(TEST_SECRET, Duration.ofMinutes(15)));
     private final UserService userService = mock(UserService.class);
     private final RefreshTokenService refreshTokenService = mock(RefreshTokenService.class);
-    private final AuthService authService = new AuthService(userService, refreshTokenService, jwtService,
-            passwordEncoder);
+    private final PasswordResetService passwordResetService = mock(PasswordResetService.class);
+    private final EmailService emailService = mock(EmailService.class);
+    private final AuthProperties authProperties = new AuthProperties(Duration.ofDays(7), false, Duration.ofMinutes(30));
+    private final AuthService authService = new AuthService(userService, refreshTokenService, passwordResetService,
+            emailService, jwtService, passwordEncoder, authProperties, "http://localhost:5173");
 
     private final String passwordHash = passwordEncoder.encode("Password1");
 

@@ -1,13 +1,6 @@
 package com.startmywedding.modules.auth.service;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.security.SecureRandom;
 import java.time.Clock;
-import java.time.Instant;
-import java.util.Base64;
-import java.util.HexFormat;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -29,12 +22,10 @@ public class RefreshTokenService {
     public static final String INVALID_REFRESH_TOKEN = "Invalid or expired refresh token";
 
     private static final Logger log = LoggerFactory.getLogger(RefreshTokenService.class);
-    private static final int TOKEN_BYTES = 32;
 
     private final RefreshTokenRepository repository;
     private final AuthProperties properties;
     private final Clock clock;
-    private final SecureRandom secureRandom = new SecureRandom();
 
     // Spring uses this one; the Clock constructor below is for tests.
     @Autowired
@@ -54,9 +45,7 @@ public class RefreshTokenService {
      */
     @Transactional
     public String create(Long userId) {
-        byte[] bytes = new byte[TOKEN_BYTES];
-        secureRandom.nextBytes(bytes);
-        String rawToken = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+        String rawToken = TokenGenerator.newToken();
 
         RefreshToken token = new RefreshToken();
         token.setUserId(userId);
@@ -115,12 +104,6 @@ public class RefreshTokenService {
     }
 
     static String hash(String rawToken) {
-        try {
-            byte[] digest = MessageDigest.getInstance("SHA-256").digest(rawToken.getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(digest);
-        } catch (NoSuchAlgorithmException ex) {
-            // Every Java runtime has SHA-256.
-            throw new IllegalStateException(ex);
-        }
+        return TokenGenerator.sha256Hex(rawToken);
     }
 }

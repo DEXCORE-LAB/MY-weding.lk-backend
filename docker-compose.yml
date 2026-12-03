@@ -62,6 +62,8 @@ services:
       # Service name, localhost would be the container itself
       MAIL_HOST: mailpit
       MAIL_PORT: 1025
+      # Links in emails; :- so an empty value still gets the default
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:5173}
       # Dev seed accounts, optional (empty = seeders skip them)
       DEMO_VENDOR_PASSWORD: ${DEMO_VENDOR_PASSWORD:-}
       ADMIN_EMAIL: ${ADMIN_EMAIL:-}

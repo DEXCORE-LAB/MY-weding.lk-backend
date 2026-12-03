@@ -1,17 +1,25 @@
 package com.startmywedding.modules.auth.service;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.util.UriComponentsBuilder;
 
+import com.startmywedding.common.email.EmailService;
+import com.startmywedding.common.exception.BadRequestException;
 import com.startmywedding.common.exception.ForbiddenException;
 import com.startmywedding.common.exception.UnauthorizedException;
 import com.startmywedding.common.security.JwtService;
 import com.startmywedding.common.security.Role;
+import com.startmywedding.modules.auth.config.AuthProperties;
 import com.startmywedding.modules.auth.dto.request.LoginRequest;
 import com.startmywedding.modules.auth.dto.request.RegisterRequest;
 import com.startmywedding.modules.auth.dto.response.AccessTokenResponse;
@@ -27,22 +35,36 @@ public class AuthService {
     public static final String INVALID_CREDENTIALS = "Invalid email or password";
     public static final String ACCOUNT_DISABLED = "Account is disabled";
 
+    static final String RESET_EMAIL_SUBJECT = "Reset your Start My Wedding password";
+    static final String RESET_EMAIL_TEMPLATE = "password-reset";
+
+    private static final Logger log = LoggerFactory.getLogger(AuthService.class);
     private static final int MAX_PASSWORD_BYTES = 72;
 
     private final UserService userService;
     private final RefreshTokenService refreshTokenService;
+    private final PasswordResetService passwordResetService;
+    private final EmailService emailService;
     private final JwtService jwtService;
     private final PasswordEncoder passwordEncoder;
+    private final AuthProperties properties;
+    private final String frontendUrl;
 
     // Checked against for unknown emails, so they take as long as a wrong password.
     private final String dummyPasswordHash;
 
-    public AuthService(UserService userService, RefreshTokenService refreshTokenService, JwtService jwtService,
-            PasswordEncoder passwordEncoder) {
+    public AuthService(UserService userService, RefreshTokenService refreshTokenService,
+            PasswordResetService passwordResetService, EmailService emailService, JwtService jwtService,
+            PasswordEncoder passwordEncoder, AuthProperties properties,
+            @Value("${app.frontend-url}") String frontendUrl) {
         this.userService = userService;
         this.refreshTokenService = refreshTokenService;
+        this.passwordResetService = passwordResetService;
+        this.emailService = emailService;
         this.jwtService = jwtService;
         this.passwordEncoder = passwordEncoder;
+        this.properties = properties;
+        this.frontendUrl = frontendUrl;
         this.dummyPasswordHash = passwordEncoder.encode(UUID.randomUUID().toString());
     }
 
@@ -104,6 +126,58 @@ public class AuthService {
 
     public UserResponse me(Long userId) {
         return userService.getById(userId);
+    }
+
+    /**
+     * Always ends the same way for the caller (204), so nobody can test which emails exist.
+     * Only active users get a link. No @Transactional: the token is saved before the email goes out.
+     */
+    public void forgotPassword(String email) {
+        Optional<UserAccount> account = userService.findAccountByEmail(email);
+        if (account.isEmpty() || !account.get().active()) {
+            return;
+        }
+        UserAccount user = account.get();
+        String rawToken = passwordResetService.createToken(user.id());
+
+        try {
+            emailService.send(user.email(), RESET_EMAIL_SUBJECT, RESET_EMAIL_TEMPLATE, Map.of(
+                    "fullName", user.fullName(),
+                    "resetLink", resetLink(rawToken),
+                    "expiresInMinutes", properties.passwordResetTokenExpiration().toMinutes()));
+            log.info("Password reset link requested for user {}", user.id());
+        } catch (RuntimeException ex) {
+            // EmailService shouldn't throw, but the answer must stay the same if it does
+            log.warn("Password reset email for user {} failed: {}", user.id(), ex.getClass().getSimpleName());
+        }
+    }
+
+    /**
+     * Sets the new password, uses up the link and logs the user out everywhere.
+     */
+    @Transactional
+    public void resetPassword(String rawToken, String newPassword) {
+        Long userId = passwordResetService.consume(rawToken);
+
+        // A disabled account can't change anything, even with a link sent before
+        boolean active = userService.findAccountById(userId).map(UserAccount::active).orElse(false);
+        if (!active) {
+            throw new BadRequestException(PasswordResetService.INVALID_RESET_LINK);
+        }
+
+        userService.changePassword(userId, newPassword);
+        refreshTokenService.revokeAllForUser(userId);
+        log.info("Password reset for user {}; all sessions revoked", userId);
+    }
+
+    // e.g. http://localhost:5173/reset-password?token=abc
+    private String resetLink(String rawToken) {
+        return UriComponentsBuilder.fromUriString(frontendUrl)
+                .path("/reset-password")
+                .queryParam("token", rawToken)
+                .encode()
+                .build()
+                .toUriString();
     }
 
     private long expiresInSeconds() {

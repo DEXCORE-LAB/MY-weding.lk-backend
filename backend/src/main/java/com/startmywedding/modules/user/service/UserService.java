@@ -63,6 +63,20 @@ public class UserService {
         }
     }
 
+    /**
+     * Saves a new BCrypt hash. Callers check who may do this (e.g. a valid reset link).
+     */
+    @Transactional
+    public void changePassword(Long userId, String rawPassword) {
+        if (rawPassword.getBytes(StandardCharsets.UTF_8).length > MAX_PASSWORD_BYTES) {
+            throw new BadRequestException("Password is too long");
+        }
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+        user.setPasswordHash(passwordEncoder.encode(rawPassword));
+        userRepository.save(user);
+    }
+
     @Transactional(readOnly = true)
     public Optional<UserAccount> findAccountByEmail(String email) {
         if (email == null) {

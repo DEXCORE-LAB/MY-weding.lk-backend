@@ -42,6 +42,9 @@ public final class PublicEndpoints {
             "/api/v1/auth/register/vendor",
             "/api/v1/auth/login",
             "/api/v1/auth/refresh",
-            "/api/v1/auth/logout"
+            "/api/v1/auth/logout",
+            // Password reset (SMW-50): the user isn't logged in, the token in the body is the proof
+            "/api/v1/auth/forgot-password",
+            "/api/v1/auth/reset-password"
     };
 }
