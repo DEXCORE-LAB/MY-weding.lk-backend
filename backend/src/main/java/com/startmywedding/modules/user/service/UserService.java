@@ -1,9 +1,11 @@
 package com.startmywedding.modules.user.service;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.Locale;
 import java.util.Optional;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -16,6 +18,7 @@ import com.startmywedding.common.security.Role;
 import com.startmywedding.modules.user.dto.UserAccount;
 import com.startmywedding.modules.user.dto.response.UserResponse;
 import com.startmywedding.modules.user.entity.User;
+import com.startmywedding.modules.user.event.PasswordChangedEvent;
 import com.startmywedding.modules.user.entity.UserStatus;
 import com.startmywedding.modules.user.repository.UserRepository;
 
@@ -32,10 +35,13 @@ public class UserService {
 
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
+    private final ApplicationEventPublisher eventPublisher;
 
-    public UserService(UserRepository userRepository, PasswordEncoder passwordEncoder) {
+    public UserService(UserRepository userRepository, PasswordEncoder passwordEncoder,
+            ApplicationEventPublisher eventPublisher) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
+        this.eventPublisher = eventPublisher;
     }
 
     @Transactional
@@ -65,6 +71,7 @@ public class UserService {
 
     /**
      * Saves a new BCrypt hash. Callers check who may do this (e.g. a valid reset link).
+     * The "password changed" email goes out after the commit (PasswordChangedEmailListener).
      */
     @Transactional
     public void changePassword(Long userId, String rawPassword) {
@@ -75,6 +82,8 @@ public class UserService {
                 .orElseThrow(() -> new ResourceNotFoundException("User not found"));
         user.setPasswordHash(passwordEncoder.encode(rawPassword));
         userRepository.save(user);
+        eventPublisher.publishEvent(
+                new PasswordChangedEvent(user.getId(), user.getEmail(), user.getFullName(), Instant.now()));
     }
 
     @Transactional(readOnly = true)
