@@ -52,7 +52,7 @@ public class User extends BaseEntity {
     @Column(name = "status", nullable = false, length = 20)
     private UserStatus status = UserStatus.ACTIVE;
 
-    // Not enforced yet (SMW-51).
+    // Set by the verify-email link (SMW-51). Login doesn't require it yet.
     @Column(name = "email_verified", nullable = false)
     private boolean emailVerified = false;
 

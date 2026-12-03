@@ -133,6 +133,30 @@ class DevVendorSeederTest {
     }
 
     @Test
+    void demoAccountsAreEmailVerified() {
+        seeder(PASSWORD).run(null);
+        clear();
+
+        assertThat(verified("demo.couple01@example.com")).isTrue();
+        assertThat(verified("demo.vendor01@example.com")).isTrue();
+        assertThat(verified("demo.vendor26@example.com")).isTrue();
+    }
+
+    @Test
+    void demoAccountsSeededBeforeSmw51GetVerifiedOnTheNextRun() {
+        seeder(PASSWORD).run(null);
+        // Like an old dev database: the accounts exist but were never verified
+        entityManager.createNativeQuery("UPDATE users SET email_verified = FALSE").executeUpdate();
+        clear();
+
+        seeder(PASSWORD).run(null);
+        clear();
+
+        assertThat(verified("demo.couple01@example.com")).isTrue();
+        assertThat(verified("demo.vendor26@example.com")).isTrue();
+    }
+
+    @Test
     void publicApiShowsTwentyFourApprovedDemoVendors() {
         seeder(PASSWORD).run(null);
         clear();
@@ -278,6 +302,10 @@ class DevVendorSeederTest {
     private DevVendorSeeder seeder(String password) {
         return new DevVendorSeeder(userService, categoryRepository, attributeRepository, vendorRepository,
                 packageRepository, valueRepository, password);
+    }
+
+    private boolean verified(String email) {
+        return userService.getById(userService.findAccountByEmail(email).orElseThrow().id()).emailVerified();
     }
 
     private void clear() {
