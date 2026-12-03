@@ -120,6 +120,20 @@ class AuthControllerTest {
         verifyNoInteractions(authService);
     }
 
+    @Test
+    void registerPasswordOver72BytesReturns400() throws Exception {
+        // 30 characters but 90 bytes (each Sinhala letter is 3 bytes), so @Size alone would pass it
+        String password = "a1" + "ශ".repeat(28);
+        mockMvc.perform(post("/api/v1/auth/register/couple").contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"email": "couple@example.com", "password": "%s", "fullName": "Nimal Perera"}
+                        """.formatted(password)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors[?(@.field == 'password')].message")
+                        .value(hasItems("must be at most 72 bytes")));
+        verifyNoInteractions(authService);
+    }
+
     // ---- login ----
 
     @Test
