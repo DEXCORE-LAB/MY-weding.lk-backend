@@ -15,6 +15,7 @@ import com.startmywedding.modules.auth.config.AuthProperties;
 import com.startmywedding.modules.auth.repository.EmailVerificationTokenRepository;
 import com.startmywedding.modules.auth.repository.PasswordResetTokenRepository;
 import com.startmywedding.modules.auth.repository.RefreshTokenRepository;
+import com.startmywedding.modules.user.service.UserService;
 
 /**
  * Lets real Spring build the token services, like at app start. Unit tests use `new`, so they
@@ -34,6 +35,8 @@ class AuthServicesWiringTest {
             context.registerBean(PasswordResetTokenRepository.class, () -> mock(PasswordResetTokenRepository.class));
             context.registerBean(EmailVerificationTokenRepository.class,
                     () -> mock(EmailVerificationTokenRepository.class));
+            // EmailVerificationService marks the user verified (SMW-89)
+            context.registerBean(UserService.class, () -> mock(UserService.class));
             context.register(RefreshTokenService.class, PasswordResetService.class, EmailVerificationService.class);
             context.refresh();
 
