@@ -23,7 +23,8 @@ import com.startmywedding.modules.auth.repository.RefreshTokenRepository;
 class AuthServicesWiringTest {
 
     private static final AuthProperties PROPERTIES = new AuthProperties(Duration.ofDays(7), false,
-            Duration.ofMinutes(30), Duration.ofHours(24));
+            Duration.ofMinutes(30), Duration.ofMinutes(10), 5,
+            Duration.ofSeconds(60), "dGVzdC1vbmx5LWVtYWlsLWNvZGUtc2VjcmV0LW5ldmVyLXVzZS1pbi1yZWFsLWFwcHMtMDEyMw==");
 
     @Test
     void springCanBuildTheTokenServices() {

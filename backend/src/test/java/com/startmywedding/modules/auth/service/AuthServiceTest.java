@@ -57,7 +57,7 @@ class AuthServiceTest {
     private final EmailVerificationService emailVerificationService = mock(EmailVerificationService.class);
     private final EmailService emailService = mock(EmailService.class);
     private final AuthProperties authProperties = new AuthProperties(Duration.ofDays(7), false, Duration.ofMinutes(30),
-            Duration.ofHours(24));
+            Duration.ofHours(24), 5, Duration.ofSeconds(60), "dGVzdC1vbmx5LWVtYWlsLWNvZGUtc2VjcmV0LW5ldmVyLXVzZS1pbi1yZWFsLWFwcHMtMDEyMw==");
     private final AuthService authService = new AuthService(userService, refreshTokenService, passwordResetService,
             emailVerificationService, emailService, jwtService, passwordEncoder, authProperties, "http://localhost:5173");
 

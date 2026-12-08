@@ -33,7 +33,8 @@ class EmailVerificationServiceTest {
 
     private static final Instant NOW = Instant.parse("2026-12-03T10:00:00Z");
     private static final AuthProperties PROPERTIES = new AuthProperties(Duration.ofDays(7), false,
-            Duration.ofMinutes(30), Duration.ofHours(24));
+            Duration.ofMinutes(30), Duration.ofHours(24), 5,
+            Duration.ofSeconds(60), "dGVzdC1vbmx5LWVtYWlsLWNvZGUtc2VjcmV0LW5ldmVyLXVzZS1pbi1yZWFsLWFwcHMtMDEyMw==");
 
     private final EmailVerificationTokenRepository repository = mock(EmailVerificationTokenRepository.class);
     private final EmailVerificationService service = new EmailVerificationService(repository, PROPERTIES,
@@ -49,7 +50,7 @@ class EmailVerificationServiceTest {
         verify(repository).save(saved.capture());
         assertThat(raw).hasSize(43);
         assertThat(saved.getValue().getUserId()).isEqualTo(1L);
-        assertThat(saved.getValue().getTokenHash()).isEqualTo(TokenGenerator.sha256Hex(raw)).isNotEqualTo(raw);
+        assertThat(saved.getValue().getCodeHash()).isEqualTo(TokenGenerator.sha256Hex(raw)).isNotEqualTo(raw);
         assertThat(saved.getValue().getExpiresAt()).isEqualTo(NOW.plus(Duration.ofHours(24)));
         assertThat(saved.getValue().isUsed()).isFalse();
     }
@@ -116,7 +117,7 @@ class EmailVerificationServiceTest {
 
     @Test
     void unknownOrBlankTokenIsRejected() {
-        when(repository.findByTokenHash(anyString())).thenReturn(Optional.empty());
+        when(repository.findByCodeHash(anyString())).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.consume("nope")).isInstanceOf(BadRequestException.class);
         assertThatThrownBy(() -> service.consume(" ")).isInstanceOf(BadRequestException.class);
@@ -144,7 +145,7 @@ class EmailVerificationServiceTest {
 
     @Test
     void findUserIdIsEmptyForUnknownOrBlankTokens() {
-        when(repository.findByTokenHash(anyString())).thenReturn(Optional.empty());
+        when(repository.findByCodeHash(anyString())).thenReturn(Optional.empty());
 
         assertThat(service.findUserId("nope")).isEmpty();
         assertThat(service.findUserId("")).isEmpty();
@@ -156,10 +157,10 @@ class EmailVerificationServiceTest {
         EmailVerificationToken token = new EmailVerificationToken();
         token.setId(10L);
         token.setUserId(1L);
-        token.setTokenHash(TokenGenerator.sha256Hex(raw));
+        token.setCodeHash(TokenGenerator.sha256Hex(raw));
         token.setExpiresAt(expiresAt);
         token.setUsedAt(usedAt);
-        when(repository.findByTokenHash(TokenGenerator.sha256Hex(raw))).thenReturn(Optional.of(token));
+        when(repository.findByCodeHash(TokenGenerator.sha256Hex(raw))).thenReturn(Optional.of(token));
         return token;
     }
 }

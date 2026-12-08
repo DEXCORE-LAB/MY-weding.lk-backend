@@ -56,11 +56,14 @@ import jakarta.servlet.http.Cookie;
 @WebMvcTest(AuthController.class)
 @Import({ SecurityConfig.class, JwtService.class, SecurityErrorHandler.class, AuthConfig.class,
         RefreshTokenCookies.class })
-@TestPropertySource(properties = "jwt.secret=" + AuthControllerTest.TEST_SECRET)
+@TestPropertySource(properties = { "jwt.secret=" + AuthControllerTest.TEST_SECRET,
+        "app.auth.email-verification-code-secret=" + AuthControllerTest.TEST_CODE_SECRET })
 class AuthControllerTest {
 
     // Test-only key, never use it outside tests.
     static final String TEST_SECRET = "dGVzdC1vbmx5LXNlY3JldC1kby1ub3QtdXNlLWluLXJlYWwtYXBwcy0wMTIzNDU2Nzg5";
+    // Test-only key for email code hashes (EMAIL_VERIFICATION_CODE_SECRET), so tests run without .env
+    static final String TEST_CODE_SECRET = "dGVzdC1vbmx5LWVtYWlsLWNvZGUtc2VjcmV0LW5ldmVyLXVzZS1pbi1yZWFsLWFwcHMtMDEyMw==";
 
     private static final String VALID_REGISTER_BODY = """
             {"email": "couple@example.com", "password": "Password1", "fullName": "Nimal Perera", "phone": "+94771234567"}

@@ -189,7 +189,7 @@ public class AuthService {
             emailService.send(email, VERIFY_EMAIL_SUBJECT, VERIFY_EMAIL_TEMPLATE, Map.of(
                     "fullName", fullName,
                     "verifyLink", frontendLink("/verify-email", rawToken),
-                    "expiresInHours", properties.emailVerificationTokenExpiration().toHours()));
+                    "expiresInHours", properties.emailVerificationCodeExpiration().toHours()));
             log.info("Verification email requested for user {}", userId);
         } catch (RuntimeException ex) {
             log.warn("Verification email for user {} failed: {}", userId, ex.getClass().getSimpleName());

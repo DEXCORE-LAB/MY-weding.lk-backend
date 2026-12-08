@@ -49,8 +49,8 @@ public class EmailVerificationService {
         String rawToken = TokenGenerator.newToken();
         EmailVerificationToken token = new EmailVerificationToken();
         token.setUserId(userId);
-        token.setTokenHash(TokenGenerator.sha256Hex(rawToken));
-        token.setExpiresAt(now.plus(properties.emailVerificationTokenExpiration()));
+        token.setCodeHash(TokenGenerator.sha256Hex(rawToken));
+        token.setExpiresAt(now.plus(properties.emailVerificationCodeExpiration()));
         repository.save(token);
         return rawToken;
     }
@@ -63,7 +63,7 @@ public class EmailVerificationService {
         if (rawToken == null || rawToken.isBlank()) {
             return Optional.empty();
         }
-        return repository.findByTokenHash(TokenGenerator.sha256Hex(rawToken)).map(EmailVerificationToken::getUserId);
+        return repository.findByCodeHash(TokenGenerator.sha256Hex(rawToken)).map(EmailVerificationToken::getUserId);
     }
 
     /**
@@ -75,7 +75,7 @@ public class EmailVerificationService {
         if (rawToken == null || rawToken.isBlank()) {
             throw new BadRequestException(INVALID_VERIFICATION_LINK);
         }
-        EmailVerificationToken token = repository.findByTokenHash(TokenGenerator.sha256Hex(rawToken))
+        EmailVerificationToken token = repository.findByCodeHash(TokenGenerator.sha256Hex(rawToken))
                 .orElseThrow(() -> new BadRequestException(INVALID_VERIFICATION_LINK));
 
         Instant now = clock.instant();
