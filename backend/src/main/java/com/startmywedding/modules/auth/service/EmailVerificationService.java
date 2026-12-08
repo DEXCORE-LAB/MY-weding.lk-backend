@@ -9,7 +9,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import com.startmywedding.common.exception.BadRequestException;
 import com.startmywedding.modules.auth.config.AuthProperties;
 import com.startmywedding.modules.auth.entity.EmailVerificationToken;
 import com.startmywedding.modules.auth.repository.EmailVerificationTokenRepository;
@@ -22,8 +21,9 @@ import com.startmywedding.modules.user.service.UserService;
 @Service
 public class EmailVerificationService {
 
-    // Old SMW-51 link message; goes away with the link methods in SMW-89 Step 4
-    public static final String INVALID_VERIFICATION_LINK = "This verification link is invalid or has expired";
+    // Same message for wrong, expired, missing codes and unknown emails, so they can't be told apart
+    public static final String INVALID_CODE = "Invalid or expired code";
+    public static final String TOO_MANY_ATTEMPTS = "Too many attempts. Request a new code.";
 
     /**
      * What happened to a code check. The caller turns INVALID / LOCKED into a 400 AFTER this
@@ -132,59 +132,5 @@ public class EmailVerificationService {
                     return millisLeft <= 0 ? 0L : (millisLeft + 999) / 1000;
                 })
                 .orElse(0L);
-    }
-
-    // ---- Old SMW-51 link methods, still used by AuthService until SMW-89 Step 4 ----
-
-    /**
-     * Closes the user's older links and returns a new raw token (for the email only).
-     */
-    @Transactional
-    public String createToken(Long userId) {
-        Instant now = clock.instant();
-        repository.markAllUnusedAsUsed(userId, now);
-
-        String rawToken = TokenGenerator.newToken();
-        EmailVerificationToken token = new EmailVerificationToken();
-        token.setUserId(userId);
-        token.setCodeHash(TokenGenerator.sha256Hex(rawToken));
-        token.setExpiresAt(now.plus(properties.emailVerificationCodeExpiration()));
-        repository.save(token);
-        return rawToken;
-    }
-
-    /**
-     * Whose link is this? Also answers for used or expired links (empty only for unknown ones).
-     */
-    @Transactional(readOnly = true)
-    public Optional<Long> findUserId(String rawToken) {
-        if (rawToken == null || rawToken.isBlank()) {
-            return Optional.empty();
-        }
-        return repository.findByCodeHash(TokenGenerator.sha256Hex(rawToken)).map(EmailVerificationToken::getUserId);
-    }
-
-    /**
-     * Checks the token, marks it used (and the user's other open links) and returns the user id.
-     * Throws 400 for unknown, expired or already used tokens.
-     */
-    @Transactional
-    public Long consume(String rawToken) {
-        if (rawToken == null || rawToken.isBlank()) {
-            throw new BadRequestException(INVALID_VERIFICATION_LINK);
-        }
-        EmailVerificationToken token = repository.findByCodeHash(TokenGenerator.sha256Hex(rawToken))
-                .orElseThrow(() -> new BadRequestException(INVALID_VERIFICATION_LINK));
-
-        Instant now = clock.instant();
-        if (token.isUsed() || token.isExpired(now)) {
-            throw new BadRequestException(INVALID_VERIFICATION_LINK);
-        }
-        // 0 rows = someone used it between our read and now
-        if (repository.markUsed(token.getId(), now) == 0) {
-            throw new BadRequestException(INVALID_VERIFICATION_LINK);
-        }
-        repository.markAllUnusedAsUsed(token.getUserId(), now);
-        return token.getUserId();
     }
 }

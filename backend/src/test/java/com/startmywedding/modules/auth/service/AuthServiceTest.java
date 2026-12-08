@@ -29,11 +29,13 @@ import org.mockito.InOrder;
 import org.slf4j.LoggerFactory;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.transaction.annotation.Transactional;
 
 import com.startmywedding.common.email.EmailService;
 import com.startmywedding.common.exception.BadRequestException;
 import com.startmywedding.common.exception.DuplicateResourceException;
 import com.startmywedding.common.exception.ForbiddenException;
+import com.startmywedding.common.exception.TooManyRequestsException;
 import com.startmywedding.common.exception.UnauthorizedException;
 import com.startmywedding.common.security.AuthenticatedUser;
 import com.startmywedding.common.security.JwtProperties;
@@ -42,6 +44,7 @@ import com.startmywedding.common.security.Role;
 import com.startmywedding.modules.auth.config.AuthProperties;
 import com.startmywedding.modules.auth.dto.request.LoginRequest;
 import com.startmywedding.modules.auth.dto.request.RegisterRequest;
+import com.startmywedding.modules.auth.service.EmailVerificationService.VerifyResult;
 import com.startmywedding.modules.user.dto.UserAccount;
 import com.startmywedding.modules.user.dto.response.UserResponse;
 import com.startmywedding.modules.user.service.UserService;
@@ -264,80 +267,89 @@ class AuthServiceTest {
         verifyNoInteractions(refreshTokenService);
     }
 
-    // ---- verify email ----
+    // ---- verify email (SMW-89 codes) ----
 
     @Test
-    void verifyEmailUsesTheLinkAndMarksTheUserVerified() {
-        when(emailVerificationService.findUserId("raw-verify-token")).thenReturn(Optional.of(1L));
-        when(userService.findAccountById(1L)).thenReturn(Optional.of(account(true)));
-        when(userService.getById(1L)).thenReturn(profile(false));
+    void rightCodeVerifiesTheEmail() {
+        unverifiedActiveUser();
+        when(emailVerificationService.verify(1L, "042913")).thenReturn(VerifyResult.VERIFIED);
 
-        authService.verifyEmail("raw-verify-token");
+        authService.verifyEmail("couple@example.com", "042913");
 
-        InOrder order = inOrder(emailVerificationService, userService);
-        order.verify(emailVerificationService).consume("raw-verify-token");
-        order.verify(userService).markEmailVerified(1L);
+        verify(emailVerificationService).verify(1L, "042913");
     }
 
     @Test
-    void verifyEmailWhenAlreadyVerifiedIsFine() {
-        // Even a used or expired link of a verified user just answers 204
-        when(emailVerificationService.findUserId("old-link")).thenReturn(Optional.of(1L));
-        when(userService.findAccountById(1L)).thenReturn(Optional.of(account(true)));
+    void wrongCodeReturns400InvalidOrExpired() {
+        unverifiedActiveUser();
+        when(emailVerificationService.verify(1L, "111111")).thenReturn(VerifyResult.INVALID);
+
+        assertThatThrownBy(() -> authService.verifyEmail("couple@example.com", "111111"))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessage("Invalid or expired code");
+    }
+
+    @Test
+    void lockedCodeReturns400TooManyAttempts() {
+        unverifiedActiveUser();
+        when(emailVerificationService.verify(1L, "111111")).thenReturn(VerifyResult.LOCKED);
+
+        assertThatThrownBy(() -> authService.verifyEmail("couple@example.com", "111111"))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessage("Too many attempts. Request a new code.");
+    }
+
+    @Test
+    void unknownEmailGetsTheSameAnswerAsAWrongCode() {
+        when(userService.findAccountByEmail("nobody@example.com")).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> authService.verifyEmail("nobody@example.com", "042913"))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessage(EmailVerificationService.INVALID_CODE);
+        verifyNoInteractions(emailVerificationService);
+    }
+
+    @Test
+    void verifyForDisabledAccountReturns400() {
+        when(userService.findAccountByEmail("couple@example.com")).thenReturn(Optional.of(account(false)));
+
+        assertThatThrownBy(() -> authService.verifyEmail("couple@example.com", "042913"))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessage(EmailVerificationService.INVALID_CODE);
+        verifyNoInteractions(emailVerificationService);
+    }
+
+    @Test
+    void alreadyVerifiedIsFineAndChecksNoCode() {
+        when(userService.findAccountByEmail("couple@example.com")).thenReturn(Optional.of(account(true)));
         when(userService.getById(1L)).thenReturn(profile(true));
 
-        authService.verifyEmail("old-link");
+        authService.verifyEmail("couple@example.com", "000000");
 
-        verify(emailVerificationService, never()).consume(anyString());
+        // No try counted, nothing marked
+        verifyNoInteractions(emailVerificationService);
         verify(userService, never()).markEmailVerified(anyLong());
     }
 
     @Test
-    void verifyEmailWithUnknownLinkReturns400() {
-        when(emailVerificationService.findUserId("bad")).thenReturn(Optional.empty());
-
-        assertThatThrownBy(() -> authService.verifyEmail("bad"))
-                .isInstanceOf(BadRequestException.class)
-                .hasMessage("This verification link is invalid or has expired");
-        verify(userService, never()).markEmailVerified(anyLong());
+    void verifyEmailIsNotTransactional() throws Exception {
+        // The trap: with @Transactional here, the 400 would roll back the counted try
+        // (EmailVerificationServiceDbTest shows that on a real database)
+        assertThat(AuthService.class.isAnnotationPresent(Transactional.class)).isFalse();
+        assertThat(AuthService.class.getMethod("verifyEmail", String.class, String.class)
+                .isAnnotationPresent(Transactional.class)).isFalse();
     }
 
-    @Test
-    void verifyEmailWithUsedOrExpiredLinkOfUnverifiedUserReturns400() {
-        when(emailVerificationService.findUserId("expired")).thenReturn(Optional.of(1L));
-        when(userService.findAccountById(1L)).thenReturn(Optional.of(account(true)));
-        when(userService.getById(1L)).thenReturn(profile(false));
-        when(emailVerificationService.consume("expired"))
-                .thenThrow(new BadRequestException(EmailVerificationService.INVALID_VERIFICATION_LINK));
-
-        assertThatThrownBy(() -> authService.verifyEmail("expired"))
-                .isInstanceOf(BadRequestException.class)
-                .hasMessage(EmailVerificationService.INVALID_VERIFICATION_LINK);
-        verify(userService, never()).markEmailVerified(anyLong());
-    }
-
-    @Test
-    void verifyEmailForDisabledAccountReturns400() {
-        when(emailVerificationService.findUserId("raw-verify-token")).thenReturn(Optional.of(1L));
-        when(userService.findAccountById(1L)).thenReturn(Optional.of(account(false)));
-
-        assertThatThrownBy(() -> authService.verifyEmail("raw-verify-token"))
-                .isInstanceOf(BadRequestException.class)
-                .hasMessage(EmailVerificationService.INVALID_VERIFICATION_LINK);
-        verify(emailVerificationService, never()).consume(anyString());
-        verify(userService, never()).markEmailVerified(anyLong());
-    }
-
-    // ---- resend verification ----
+    // ---- resend verification (SMW-89: public, by email) ----
 
     @Test
     @SuppressWarnings("unchecked")
     void resendSendsANewCodeToAnUnverifiedUser() {
-        when(userService.findAccountById(1L)).thenReturn(Optional.of(account(true)));
-        when(userService.getById(1L)).thenReturn(profile(false));
+        unverifiedActiveUser();
+        when(emailVerificationService.secondsUntilResendAllowed(1L)).thenReturn(0L);
         when(emailVerificationService.createCode(1L)).thenReturn("042913");
 
-        authService.resendVerification(1L);
+        authService.resendVerification("couple@example.com");
 
         ArgumentCaptor<Map<String, Object>> model = ArgumentCaptor.forClass(Map.class);
         verify(emailService).send(eq("couple@example.com"), eq("Your Start My Wedding verification code"),
@@ -346,31 +358,49 @@ class AuthServiceTest {
     }
 
     @Test
+    void resendWithinTheCooldownReturns429WithTheSecondsLeft() {
+        unverifiedActiveUser();
+        when(emailVerificationService.secondsUntilResendAllowed(1L)).thenReturn(42L);
+
+        assertThatThrownBy(() -> authService.resendVerification("couple@example.com"))
+                .isInstanceOfSatisfying(TooManyRequestsException.class, ex -> {
+                    assertThat(ex.getRetryAfterSeconds()).isEqualTo(42);
+                    assertThat(ex).hasMessage("Please wait 42 seconds before requesting a new code.");
+                });
+        verify(emailVerificationService, never()).createCode(anyLong());
+        verifyNoInteractions(emailService);
+    }
+
+    @Test
+    void resendWaitMessageSaysSecondForOne() {
+        assertThat(AuthService.resendWaitMessage(1)).isEqualTo("Please wait 1 second before requesting a new code.");
+    }
+
+    @Test
+    void resendForUnknownEmailSendsNothing() {
+        when(userService.findAccountByEmail("nobody@example.com")).thenReturn(Optional.empty());
+
+        authService.resendVerification("nobody@example.com");
+
+        verifyNoInteractions(emailVerificationService, emailService);
+    }
+
+    @Test
     void resendForVerifiedUserSendsNothing() {
-        when(userService.findAccountById(1L)).thenReturn(Optional.of(account(true)));
+        when(userService.findAccountByEmail("couple@example.com")).thenReturn(Optional.of(account(true)));
         when(userService.getById(1L)).thenReturn(profile(true));
 
-        authService.resendVerification(1L);
+        authService.resendVerification("couple@example.com");
 
         verifyNoInteractions(emailVerificationService, emailService);
     }
 
     @Test
-    void resendForDisabledUserReturns403() {
-        when(userService.findAccountById(1L)).thenReturn(Optional.of(account(false)));
+    void resendForDisabledAccountSendsNothingQuietly() {
+        when(userService.findAccountByEmail("couple@example.com")).thenReturn(Optional.of(account(false)));
 
-        assertThatThrownBy(() -> authService.resendVerification(1L))
-                .isInstanceOf(ForbiddenException.class)
-                .hasMessage("Account is disabled");
-        verifyNoInteractions(emailVerificationService, emailService);
-    }
+        authService.resendVerification("couple@example.com");
 
-    @Test
-    void resendForDeletedUserReturns401() {
-        when(userService.findAccountById(1L)).thenReturn(Optional.empty());
-
-        assertThatThrownBy(() -> authService.resendVerification(1L))
-                .isInstanceOf(UnauthorizedException.class);
         verifyNoInteractions(emailVerificationService, emailService);
     }
 
@@ -501,6 +531,11 @@ class AuthServiceTest {
     private static UserResponse registered(Long id, String email, String fullName, Role role) {
         return new UserResponse(id, email, role, fullName, null, "ACTIVE", false,
                 Instant.parse("2026-12-03T10:00:00Z"));
+    }
+
+    private void unverifiedActiveUser() {
+        when(userService.findAccountByEmail("couple@example.com")).thenReturn(Optional.of(account(true)));
+        when(userService.getById(1L)).thenReturn(profile(false));
     }
 
     private UserAccount account(boolean active) {

@@ -18,6 +18,7 @@ import com.startmywedding.common.security.Role;
 import com.startmywedding.modules.auth.dto.request.ForgotPasswordRequest;
 import com.startmywedding.modules.auth.dto.request.LoginRequest;
 import com.startmywedding.modules.auth.dto.request.RegisterRequest;
+import com.startmywedding.modules.auth.dto.request.ResendVerificationRequest;
 import com.startmywedding.modules.auth.dto.request.ResetPasswordRequest;
 import com.startmywedding.modules.auth.dto.request.VerifyEmailRequest;
 import com.startmywedding.modules.auth.dto.response.AccessTokenResponse;
@@ -101,19 +102,19 @@ public class AuthController {
         authService.resetPassword(request.token(), request.newPassword());
     }
 
-    @Operation(summary = "Verify the email with the token from the email; 204 also if it was already verified")
+    @Operation(summary = "Verify the email with the 6-digit code from the email; 204 also if already verified")
     @PostMapping("/verify-email")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void verifyEmail(@Valid @RequestBody VerifyEmailRequest request) {
-        authService.verifyEmail(request.token());
+        authService.verifyEmail(request.email(), request.code());
     }
 
-    @Operation(summary = "Email a new verification link to the logged-in user (nothing if already verified)")
-    @SecurityRequirement(name = OpenApiConfig.BEARER_AUTH)
+    @Operation(summary = "Email a new 6-digit code. Always 204 (also for unknown or verified emails); "
+            + "429 + Retry-After within 60 seconds of the last code")
     @PostMapping("/resend-verification")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void resendVerification(@AuthenticationPrincipal AuthenticatedUser user) {
-        authService.resendVerification(user.id());
+    public void resendVerification(@Valid @RequestBody ResendVerificationRequest request) {
+        authService.resendVerification(request.email());
     }
 
     @Operation(summary = "The logged-in user")

@@ -89,6 +89,18 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    void tooManyRequestsReturns429WithRetryAfter() throws Exception {
+        mockMvc.perform(get("/api/v1/test/too-many").header(HttpHeaders.AUTHORIZATION, coupleToken()))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(header().string(HttpHeaders.RETRY_AFTER, "42"))
+                .andExpect(jsonPath("$.status").value(429))
+                .andExpect(jsonPath("$.error").value("Too Many Requests"))
+                .andExpect(jsonPath("$.message").value("Please wait 42 seconds"))
+                .andExpect(jsonPath("$.path").value("/api/v1/test/too-many"))
+                .andExpect(jsonPath("$.fieldErrors").doesNotExist());
+    }
+
+    @Test
     void duplicateReturns409WithoutFieldErrors() throws Exception {
         mockMvc.perform(get("/api/v1/test/duplicate").header(HttpHeaders.AUTHORIZATION, coupleToken()))
                 .andExpect(status().isConflict())
@@ -281,6 +293,11 @@ class GlobalExceptionHandlerTest {
         @GetMapping("/api/v1/test/not-found")
         String notFound() {
             throw new ResourceNotFoundException("Vendor not found");
+        }
+
+        @GetMapping("/api/v1/test/too-many")
+        String tooMany() {
+            throw new TooManyRequestsException("Please wait 42 seconds", 42);
         }
 
         @GetMapping("/api/v1/test/duplicate")

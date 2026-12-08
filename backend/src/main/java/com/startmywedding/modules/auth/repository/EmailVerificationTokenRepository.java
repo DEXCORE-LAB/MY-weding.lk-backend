@@ -12,9 +12,6 @@ import com.startmywedding.modules.auth.entity.EmailVerificationToken;
 
 public interface EmailVerificationTokenRepository extends JpaRepository<EmailVerificationToken, Long> {
 
-    // Old SMW-51 link lookup, still used until the endpoints switch to codes (SMW-89 Step 4)
-    Optional<EmailVerificationToken> findByCodeHash(String codeHash);
-
     // The user's open code (not used or replaced). There is at most one.
     Optional<EmailVerificationToken> findFirstByUserIdAndUsedAtIsNullOrderByIdDesc(Long userId);
 

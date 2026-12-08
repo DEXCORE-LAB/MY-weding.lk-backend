@@ -46,8 +46,9 @@ public final class PublicEndpoints {
             // Password reset (SMW-50): the user isn't logged in, the token in the body is the proof
             "/api/v1/auth/forgot-password",
             "/api/v1/auth/reset-password",
-            // Email verification (SMW-51): the link can be opened while logged out.
-            // resend-verification is NOT here on purpose: it needs a login.
-            "/api/v1/auth/verify-email"
+            // Email verification by code (SMW-89): right after register, nobody is logged in yet,
+            // and vendors can't log in before approval. The email in the body says who it's for.
+            "/api/v1/auth/verify-email",
+            "/api/v1/auth/resend-verification"
     };
 }

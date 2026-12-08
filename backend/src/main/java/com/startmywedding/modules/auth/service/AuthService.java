@@ -16,10 +16,10 @@ import org.springframework.web.util.UriComponentsBuilder;
 import com.startmywedding.common.email.EmailService;
 import com.startmywedding.common.exception.BadRequestException;
 import com.startmywedding.common.exception.ForbiddenException;
+import com.startmywedding.common.exception.TooManyRequestsException;
 import com.startmywedding.common.exception.UnauthorizedException;
 import com.startmywedding.common.security.JwtService;
 import com.startmywedding.common.security.Role;
-import com.startmywedding.common.security.SecurityErrorHandler;
 import com.startmywedding.modules.auth.config.AuthProperties;
 import com.startmywedding.modules.auth.dto.request.LoginRequest;
 import com.startmywedding.modules.auth.dto.request.RegisterRequest;
@@ -198,43 +198,56 @@ public class AuthService {
     }
 
     /**
-     * Verifies the email of the link's owner. Already verified → nothing to do (the caller answers 204).
-     * Unknown, used or expired links and disabled accounts → 400.
+     * Checks the 6-digit code for this email. Already verified → nothing to do (the caller answers 204).
+     * Unknown email, disabled account, wrong/expired/missing code → 400 INVALID_CODE; locked → 400 TOO_MANY_ATTEMPTS.
+     * NOT @Transactional on purpose: verify() commits the counted try first, and only then do we
+     * throw the 400. Inside one transaction the 400 would roll the count back
+     * (see EmailVerificationServiceDbTest and verifyEmailIsNotTransactional).
      */
-    @Transactional
-    public void verifyEmail(String rawToken) {
-        Long userId = emailVerificationService.findUserId(rawToken)
-                .orElseThrow(() -> new BadRequestException(EmailVerificationService.INVALID_VERIFICATION_LINK));
-
+    public void verifyEmail(String email, String code) {
+        // Unknown email gets the same answer as a wrong code, so it can't be used to find accounts
+        UserAccount user = userService.findAccountByEmail(email)
+                .orElseThrow(() -> new BadRequestException(EmailVerificationService.INVALID_CODE));
         // Same rule as password reset: a disabled account can't change anything
-        boolean active = userService.findAccountById(userId).map(UserAccount::active).orElse(false);
-        if (!active) {
-            throw new BadRequestException(EmailVerificationService.INVALID_VERIFICATION_LINK);
+        if (!user.active()) {
+            throw new BadRequestException(EmailVerificationService.INVALID_CODE);
         }
-        // Clicked twice, or opened an old link after verifying: not an error
-        if (userService.getById(userId).emailVerified()) {
+        // Sent twice, or the user already verified: not an error
+        if (userService.getById(user.id()).emailVerified()) {
             return;
         }
 
-        emailVerificationService.consume(rawToken);
-        userService.markEmailVerified(userId);
-        log.info("Email verified for user {}", userId);
+        switch (emailVerificationService.verify(user.id(), code)) {
+            case VERIFIED -> log.info("Email verified for user {}", user.id());
+            case LOCKED -> throw new BadRequestException(EmailVerificationService.TOO_MANY_ATTEMPTS);
+            case INVALID -> throw new BadRequestException(EmailVerificationService.INVALID_CODE);
+        }
     }
 
     /**
-     * Logged-in user asks for a new link. Already verified → no email. Older links stop working.
+     * Public: emails a new code (older ones stop working). Nobody is logged in yet at this point.
+     * Unknown email, disabled account or already verified → nothing happens (the caller answers 204).
+     * Within the cooldown → 429 with the seconds left.
      */
-    public void resendVerification(Long userId) {
-        UserAccount user = userService.findAccountById(userId)
-                .orElseThrow(() -> new UnauthorizedException(SecurityErrorHandler.AUTHENTICATION_REQUIRED_MESSAGE));
-        // Their access token may still work for a few minutes after being disabled
-        if (!user.active()) {
-            throw new ForbiddenException(ACCOUNT_DISABLED);
-        }
-        if (userService.getById(userId).emailVerified()) {
+    public void resendVerification(String email) {
+        Optional<UserAccount> account = userService.findAccountByEmail(email);
+        if (account.isEmpty() || !account.get().active()) {
             return;
         }
+        UserAccount user = account.get();
+        if (userService.getById(user.id()).emailVerified()) {
+            return;
+        }
+        long secondsLeft = emailVerificationService.secondsUntilResendAllowed(user.id());
+        if (secondsLeft > 0) {
+            throw new TooManyRequestsException(resendWaitMessage(secondsLeft), secondsLeft);
+        }
         sendVerificationEmail(user.id(), user.email(), user.fullName());
+    }
+
+    // "Please wait 42 seconds before requesting a new code."
+    static String resendWaitMessage(long seconds) {
+        return "Please wait " + seconds + (seconds == 1 ? " second" : " seconds") + " before requesting a new code.";
     }
 
     // e.g. http://localhost:5173/reset-password?token=abc

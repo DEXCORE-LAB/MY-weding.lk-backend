@@ -34,6 +34,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import com.startmywedding.common.exception.BadRequestException;
 import com.startmywedding.common.exception.DuplicateResourceException;
 import com.startmywedding.common.exception.ForbiddenException;
+import com.startmywedding.common.exception.TooManyRequestsException;
 import com.startmywedding.common.exception.UnauthorizedException;
 import com.startmywedding.common.security.JwtService;
 import com.startmywedding.common.security.Role;
@@ -361,39 +362,90 @@ class AuthControllerTest {
         mockMvc.perform(get("/api/v1/auth/reset-password")).andExpect(status().isUnauthorized());
     }
 
-    // ---- verify email ----
+    // ---- verify email (SMW-89: email + 6-digit code) ----
 
     @Test
     void verifyEmailReturns204WithoutALogin() throws Exception {
         mockMvc.perform(post("/api/v1/auth/verify-email").contentType(MediaType.APPLICATION_JSON)
                 .content("""
-                        {"token": "raw-verify-token"}
+                        {"email": "couple@example.com", "code": "042913"}
                         """))
                 .andExpect(status().isNoContent())
                 .andExpect(content().string(""));
-        verify(authService).verifyEmail("raw-verify-token");
+        // Leading zero kept: the code is a string
+        verify(authService).verifyEmail("couple@example.com", "042913");
     }
 
     @Test
-    void verifyEmailWithoutTokenReturns400() throws Exception {
+    void verifyEmailWithEmptyBodyReturns400ForBothFields() throws Exception {
         mockMvc.perform(post("/api/v1/auth/verify-email").contentType(MediaType.APPLICATION_JSON)
                 .content("{}"))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.fieldErrors[*].field").value(hasItems("token")));
+                .andExpect(jsonPath("$.fieldErrors[*].field").value(hasItems("email", "code")));
         verifyNoInteractions(authService);
     }
 
     @Test
-    void verifyEmailWithInvalidLinkReturns400WithMessage() throws Exception {
-        doThrow(new BadRequestException(EmailVerificationService.INVALID_VERIFICATION_LINK))
-                .when(authService).verifyEmail("used-token");
+    void verifyEmailCodeMustBeExactlySixAsciiDigits() throws Exception {
+        // Too short, too long, a letter, spaces, Arabic-Indic digits (not 0-9)
+        for (String code : new String[] { "12345", "1234567", "12a456", " 123456", "", "\u0661\u0662\u0663\u0664\u0665\u0666" }) {
+            mockMvc.perform(post("/api/v1/auth/verify-email").contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"email\": \"couple@example.com\", \"code\": \"" + code + "\"}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.fieldErrors[0].field").value("code"))
+                    .andExpect(jsonPath("$.fieldErrors[0].message").value("must be exactly 6 digits"));
+        }
+        verifyNoInteractions(authService);
+    }
+
+    @Test
+    void verifyEmailWithBadEmailReturns400() throws Exception {
+        mockMvc.perform(post("/api/v1/auth/verify-email").contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"email": "not-an-email", "code": "042913"}
+                        """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors[*].field").value(hasItems("email")));
+        verifyNoInteractions(authService);
+    }
+
+    @Test
+    void verifyEmailWithWrongCodeReturns400WithMessage() throws Exception {
+        doThrow(new BadRequestException(EmailVerificationService.INVALID_CODE))
+                .when(authService).verifyEmail("couple@example.com", "111111");
 
         mockMvc.perform(post("/api/v1/auth/verify-email").contentType(MediaType.APPLICATION_JSON)
                 .content("""
-                        {"token": "used-token"}
+                        {"email": "couple@example.com", "code": "111111"}
                         """))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.message").value("This verification link is invalid or has expired"));
+                .andExpect(jsonPath("$.message").value("Invalid or expired code"))
+                .andExpect(jsonPath("$.fieldErrors").doesNotExist());
+    }
+
+    @Test
+    void verifyEmailWhenLockedReturns400TooManyAttempts() throws Exception {
+        doThrow(new BadRequestException(EmailVerificationService.TOO_MANY_ATTEMPTS))
+                .when(authService).verifyEmail("couple@example.com", "111111");
+
+        mockMvc.perform(post("/api/v1/auth/verify-email").contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"email": "couple@example.com", "code": "111111"}
+                        """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Too many attempts. Request a new code."));
+    }
+
+    @Test
+    void oldTokenBodyIsRejected() throws Exception {
+        // What the frontend still sends until SMW-93
+        mockMvc.perform(post("/api/v1/auth/verify-email").contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"token": "raw-verify-token"}
+                        """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors[*].field").value(hasItems("email", "code")));
+        verifyNoInteractions(authService);
     }
 
     @Test
@@ -401,24 +453,67 @@ class AuthControllerTest {
         mockMvc.perform(get("/api/v1/auth/verify-email")).andExpect(status().isUnauthorized());
     }
 
-    // ---- resend verification ----
+    // ---- resend verification (SMW-89: public, by email) ----
 
     @Test
-    void resendVerificationNeedsALogin() throws Exception {
+    void resendVerificationIsPublicAndUsesTheEmail() throws Exception {
+        mockMvc.perform(post("/api/v1/auth/resend-verification").contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"email": "couple@example.com"}
+                        """))
+                .andExpect(status().isNoContent())
+                .andExpect(content().string(""));
+        verify(authService).resendVerification("couple@example.com");
+    }
+
+    @Test
+    void resendVerificationNeedsAValidEmail() throws Exception {
+        mockMvc.perform(post("/api/v1/auth/resend-verification").contentType(MediaType.APPLICATION_JSON)
+                .content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors[*].field").value(hasItems("email")));
+        mockMvc.perform(post("/api/v1/auth/resend-verification").contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"email": "not-an-email"}
+                        """))
+                .andExpect(status().isBadRequest());
+        // No body at all (the old logged-in call)
         mockMvc.perform(post("/api/v1/auth/resend-verification"))
-                .andExpect(status().isUnauthorized());
+                .andExpect(status().is4xxClientError());
         verifyNoInteractions(authService);
     }
 
     @Test
-    void resendVerificationUsesTheLoggedInUser() throws Exception {
-        String token = jwtService.generateAccessToken(5L, "couple@example.com", Role.COUPLE);
+    void resendWithinTheCooldownReturns429WithRetryAfter() throws Exception {
+        doThrow(new TooManyRequestsException("Please wait 42 seconds before requesting a new code.", 42))
+                .when(authService).resendVerification("couple@example.com");
 
-        mockMvc.perform(post("/api/v1/auth/resend-verification")
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
-                .andExpect(status().isNoContent());
-        // The user comes from the token; there's no body to fake someone else's email
-        verify(authService).resendVerification(5L);
+        mockMvc.perform(post("/api/v1/auth/resend-verification").contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"email": "couple@example.com"}
+                        """))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(header().string(HttpHeaders.RETRY_AFTER, "42"))
+                .andExpect(jsonPath("$.status").value(429))
+                .andExpect(jsonPath("$.error").value("Too Many Requests"))
+                .andExpect(jsonPath("$.message").value("Please wait 42 seconds before requesting a new code."))
+                .andExpect(jsonPath("$.path").value("/api/v1/auth/resend-verification"));
+    }
+
+    @Test
+    void frontendOnAnotherOriginCanReadRetryAfter() throws Exception {
+        doThrow(new TooManyRequestsException("Please wait 42 seconds before requesting a new code.", 42))
+                .when(authService).resendVerification("couple@example.com");
+
+        mockMvc.perform(post("/api/v1/auth/resend-verification").contentType(MediaType.APPLICATION_JSON)
+                .header(HttpHeaders.ORIGIN, "http://localhost:5173")
+                .content("""
+                        {"email": "couple@example.com"}
+                        """))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, "http://localhost:5173"))
+                // Without this the browser hides Retry-After from the frontend's JavaScript
+                .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_EXPOSE_HEADERS, containsString("Retry-After")));
     }
 
     @Test
