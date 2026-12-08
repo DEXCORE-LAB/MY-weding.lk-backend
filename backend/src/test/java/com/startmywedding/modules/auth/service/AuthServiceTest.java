@@ -19,9 +19,14 @@ import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
+import org.slf4j.LoggerFactory;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
@@ -57,7 +62,7 @@ class AuthServiceTest {
     private final EmailVerificationService emailVerificationService = mock(EmailVerificationService.class);
     private final EmailService emailService = mock(EmailService.class);
     private final AuthProperties authProperties = new AuthProperties(Duration.ofDays(7), false, Duration.ofMinutes(30),
-            Duration.ofHours(24), 5, Duration.ofSeconds(60), "dGVzdC1vbmx5LWVtYWlsLWNvZGUtc2VjcmV0LW5ldmVyLXVzZS1pbi1yZWFsLWFwcHMtMDEyMw==");
+            Duration.ofMinutes(10), 5, Duration.ofSeconds(60), "dGVzdC1vbmx5LWVtYWlsLWNvZGUtc2VjcmV0LW5ldmVyLXVzZS1pbi1yZWFsLWFwcHMtMDEyMw==");
     private final AuthService authService = new AuthService(userService, refreshTokenService, passwordResetService,
             emailVerificationService, emailService, jwtService, passwordEncoder, authProperties, "http://localhost:5173");
 
@@ -327,18 +332,17 @@ class AuthServiceTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void resendSendsANewLinkToAnUnverifiedUser() {
+    void resendSendsANewCodeToAnUnverifiedUser() {
         when(userService.findAccountById(1L)).thenReturn(Optional.of(account(true)));
         when(userService.getById(1L)).thenReturn(profile(false));
-        when(emailVerificationService.createToken(1L)).thenReturn("new-verify-token");
+        when(emailVerificationService.createCode(1L)).thenReturn("042913");
 
         authService.resendVerification(1L);
 
         ArgumentCaptor<Map<String, Object>> model = ArgumentCaptor.forClass(Map.class);
-        verify(emailService).send(eq("couple@example.com"), eq("Verify your email for Start My Wedding"),
+        verify(emailService).send(eq("couple@example.com"), eq("Your Start My Wedding verification code"),
                 eq("verify-email"), model.capture());
-        assertThat(model.getValue())
-                .containsEntry("verifyLink", "http://localhost:5173/verify-email?token=new-verify-token");
+        assertThat(model.getValue()).containsEntry("code", "042913");
     }
 
     @Test
@@ -386,45 +390,71 @@ class AuthServiceTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void registerSendsAVerificationEmailWithTheLink() {
+    void registerEmailsTheCodeWithoutALink() {
         RegisterRequest request = new RegisterRequest("couple@example.com", "Password1", "Nimal Perera", null);
         UserResponse created = registered(1L, "couple@example.com", "Nimal Perera", Role.COUPLE);
         when(userService.createUser(any(), any(), any(), any(), any())).thenReturn(created);
-        when(emailVerificationService.createToken(1L)).thenReturn("raw-verify-token");
+        when(emailVerificationService.createCode(1L)).thenReturn("042913");
 
         UserResponse result = authService.register(request, Role.COUPLE);
 
         assertThat(result).isEqualTo(created);
         ArgumentCaptor<Map<String, Object>> model = ArgumentCaptor.forClass(Map.class);
-        verify(emailService).send(eq("couple@example.com"), eq("Verify your email for Start My Wedding"),
+        verify(emailService).send(eq("couple@example.com"), eq("Your Start My Wedding verification code"),
                 eq("verify-email"), model.capture());
-        assertThat(model.getValue())
-                .containsEntry("fullName", "Nimal Perera")
-                .containsEntry("verifyLink", "http://localhost:5173/verify-email?token=raw-verify-token")
-                .containsEntry("expiresInHours", 24L);
+        // Exactly these three, so no link sneaks back in
+        assertThat(model.getValue()).containsExactlyInAnyOrderEntriesOf(Map.of(
+                "fullName", "Nimal Perera",
+                "code", "042913",
+                "expiresInMinutes", 10L));
     }
 
     @Test
-    void registerTokenIsMadeOnlyAfterTheUserExists() {
+    void registerNeverLogsTheCode() {
+        RegisterRequest request = new RegisterRequest("couple@example.com", "Password1", "Nimal Perera", null);
+        when(userService.createUser(any(), any(), any(), any(), any()))
+                .thenReturn(registered(1L, "couple@example.com", "Nimal Perera", Role.COUPLE));
+        when(emailVerificationService.createCode(1L)).thenReturn("042913");
+        // Also the failure path, which logs a warning
+        doThrow(new IllegalStateException("SMTP down 042913")).when(emailService).send(anyString(), anyString(),
+                anyString(), any());
+
+        Logger logger = (Logger) LoggerFactory.getLogger(AuthService.class);
+        ListAppender<ILoggingEvent> logs = new ListAppender<>();
+        logs.start();
+        logger.addAppender(logs);
+        try {
+            authService.register(request, Role.COUPLE);
+        } finally {
+            logger.detachAppender(logs);
+        }
+
+        assertThat(logs.list).isNotEmpty();
+        assertThat(logs.list).extracting(ILoggingEvent::getFormattedMessage)
+                .noneMatch(message -> message.contains("042913"));
+    }
+
+    @Test
+    void registerCodeIsMadeOnlyAfterTheUserExists() {
         RegisterRequest request = new RegisterRequest("vendor@example.com", "Password1", "Saman Studio", null);
         when(userService.createUser(any(), any(), any(), any(), any()))
                 .thenReturn(registered(2L, "vendor@example.com", "Saman Studio", Role.VENDOR));
-        when(emailVerificationService.createToken(2L)).thenReturn("raw-verify-token");
+        when(emailVerificationService.createCode(2L)).thenReturn("042913");
 
         authService.register(request, Role.VENDOR);
 
         InOrder order = inOrder(userService, emailVerificationService, emailService);
         order.verify(userService).createUser(any(), any(), any(), any(), any());
-        order.verify(emailVerificationService).createToken(2L);
+        order.verify(emailVerificationService).createCode(2L);
         order.verify(emailService).send(eq("vendor@example.com"), anyString(), eq("verify-email"), any());
     }
 
     @Test
-    void registerStillSucceedsWhenTheTokenCantBeSaved() {
+    void registerStillSucceedsWhenTheCodeCantBeSaved() {
         RegisterRequest request = new RegisterRequest("couple@example.com", "Password1", "Nimal Perera", null);
         UserResponse created = registered(1L, "couple@example.com", "Nimal Perera", Role.COUPLE);
         when(userService.createUser(any(), any(), any(), any(), any())).thenReturn(created);
-        when(emailVerificationService.createToken(1L)).thenThrow(new IllegalStateException("DB hiccup"));
+        when(emailVerificationService.createCode(1L)).thenThrow(new IllegalStateException("DB hiccup"));
 
         assertThat(authService.register(request, Role.COUPLE)).isEqualTo(created);
         verifyNoInteractions(emailService);
@@ -435,7 +465,7 @@ class AuthServiceTest {
         RegisterRequest request = new RegisterRequest("couple@example.com", "Password1", "Nimal Perera", null);
         UserResponse created = registered(1L, "couple@example.com", "Nimal Perera", Role.COUPLE);
         when(userService.createUser(any(), any(), any(), any(), any())).thenReturn(created);
-        when(emailVerificationService.createToken(1L)).thenReturn("raw-verify-token");
+        when(emailVerificationService.createCode(1L)).thenReturn("042913");
         doThrow(new IllegalStateException("SMTP down")).when(emailService).send(anyString(), anyString(),
                 anyString(), any());
 

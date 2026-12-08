@@ -1,33 +1,28 @@
 <!DOCTYPE html>
-<!--/* Verify email link after sign-up (SMW-51). Model: fullName, verifyLink, expiresInHours */-->
-<!--/* Everything goes through th:text / th:href (escaped). Never use th:utext here. */-->
+<!--/* 6-digit verification code after sign-up (SMW-89). Model: fullName, code, expiresInMinutes */-->
+<!--/* Everything goes through th:text (escaped). Never use th:utext here. No links on purpose. */-->
 <html xmlns:th="http://www.thymeleaf.org"
       th:replace="~{email/layout :: layout(~{::title}, ~{::content})}">
 <head>
-  <title>Verify your email</title>
+  <title>Your verification code</title>
 </head>
 <body>
   <div th:fragment="content">
     <h1 style="margin:0 0 16px 0;font-family:Arial,Helvetica,sans-serif;font-size:22px;line-height:1.3;font-weight:bold;color:#3b174d;">Verify your email</h1>
     <p style="margin:0 0 16px 0;font-size:16px;line-height:1.5;color:#000000;">Hi <span th:text="${fullName}">Nimal</span>,</p>
-    <p style="margin:0 0 24px 0;font-size:16px;line-height:1.5;color:#000000;">Welcome to Start My Wedding! Please confirm this is your email address by clicking the button below.</p>
+    <p style="margin:0 0 24px 0;font-size:16px;line-height:1.5;color:#000000;">Welcome to Start My Wedding! Enter this code on the verification screen to confirm your email address:</p>
 
-    <!--/* Table button: works in every email client */-->
+    <!--/* Table box: works in every email client. Monospace + spacing so 0 and O can't be mixed up */-->
     <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 24px 0;">
       <tr>
-        <td align="center" style="background-color:#3b174d;border-radius:8px;">
-          <a th:href="${verifyLink}" href="http://localhost:5173/verify-email?token=example"
-             style="display:inline-block;padding:14px 28px;font-family:Arial,Helvetica,sans-serif;font-size:16px;font-weight:bold;color:#ffffff;text-decoration:none;border-radius:8px;">Verify email</a>
+        <td align="center" style="background-color:#f4ecf7;border:1px solid #633a78;border-radius:8px;padding:16px 28px;">
+          <span th:text="${code}" style="font-family:'Courier New',Courier,monospace;font-size:36px;line-height:1.2;font-weight:bold;letter-spacing:8px;color:#3b174d;">042913</span>
         </td>
       </tr>
     </table>
 
-    <p style="margin:0 0 8px 0;font-size:14px;line-height:1.5;color:#000000;">If the button doesn't work, copy this link into your browser:</p>
-    <p style="margin:0 0 24px 0;font-size:14px;line-height:1.5;word-break:break-all;">
-      <a th:href="${verifyLink}" th:text="${verifyLink}" href="http://localhost:5173/verify-email?token=example" style="color:#633a78;">http://localhost:5173/verify-email?token=example</a>
-    </p>
-
-    <p style="margin:0 0 8px 0;font-size:14px;line-height:1.5;color:#000000;">This link works once and expires in <span th:text="${expiresInHours}">24</span> hours. Once you're signed in, you can ask for a new one.</p>
+    <p style="margin:0 0 8px 0;font-size:14px;line-height:1.5;color:#000000;">This code expires in <span th:text="${expiresInMinutes}">10</span> minutes and works once. If it expires, you can ask for a new one on the verification screen.</p>
+    <p style="margin:0 0 8px 0;font-size:14px;line-height:1.5;color:#000000;">Never share this code. Start My Wedding will never ask you for it.</p>
     <p style="margin:0;font-size:13px;line-height:1.5;color:#633a78;">Didn't create an account? You can ignore this email.</p>
   </div>
 </body>

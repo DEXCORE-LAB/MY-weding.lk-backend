@@ -38,7 +38,7 @@ public class AuthService {
 
     static final String RESET_EMAIL_SUBJECT = "Reset your Start My Wedding password";
     static final String RESET_EMAIL_TEMPLATE = "password-reset";
-    static final String VERIFY_EMAIL_SUBJECT = "Verify your email for Start My Wedding";
+    static final String VERIFY_EMAIL_SUBJECT = "Your Start My Wedding verification code";
     static final String VERIFY_EMAIL_TEMPLATE = "verify-email";
 
     private static final Logger log = LoggerFactory.getLogger(AuthService.class);
@@ -75,7 +75,7 @@ public class AuthService {
     }
 
     /**
-     * No @Transactional: createUser has committed the user before the verification email is made.
+     * No @Transactional: createUser has committed the user before the verification code is made.
      */
     public UserResponse register(RegisterRequest request, Role role) {
         // Admins are never created through registration.
@@ -182,15 +182,16 @@ public class AuthService {
         log.info("Password reset for user {}; all sessions revoked", userId);
     }
 
-    // Never fails the caller: the account exists either way, and the user can ask for a new link
+    // Never fails the caller: the account exists either way, and the user can ask for a new code.
+    // Logs only the user id, never the code.
     private void sendVerificationEmail(Long userId, String email, String fullName) {
         try {
-            String rawToken = emailVerificationService.createToken(userId);
+            String code = emailVerificationService.createCode(userId);
             emailService.send(email, VERIFY_EMAIL_SUBJECT, VERIFY_EMAIL_TEMPLATE, Map.of(
                     "fullName", fullName,
-                    "verifyLink", frontendLink("/verify-email", rawToken),
-                    "expiresInHours", properties.emailVerificationCodeExpiration().toHours()));
-            log.info("Verification email requested for user {}", userId);
+                    "code", code,
+                    "expiresInMinutes", properties.emailVerificationCodeExpiration().toMinutes()));
+            log.info("Verification code emailed for user {}", userId);
         } catch (RuntimeException ex) {
             log.warn("Verification email for user {} failed: {}", userId, ex.getClass().getSimpleName());
         }
@@ -241,6 +242,7 @@ public class AuthService {
         return frontendLink("/reset-password", rawToken);
     }
 
+    // Base for links in emails (password reset); email verification uses a code, no link
     private String frontendLink(String path, String rawToken) {
         return UriComponentsBuilder.fromUriString(frontendUrl)
                 .path(path)
