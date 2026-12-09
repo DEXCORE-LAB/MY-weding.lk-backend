@@ -26,6 +26,7 @@ import com.startmywedding.modules.auth.dto.request.ResetPasswordRequest;
 import com.startmywedding.modules.auth.dto.request.VerifyEmailRequest;
 import com.startmywedding.modules.auth.dto.response.AccessTokenResponse;
 import com.startmywedding.modules.auth.dto.response.LoginResponse;
+import com.startmywedding.modules.auth.dto.response.VerifyEmailResponse;
 import com.startmywedding.modules.auth.service.AuthService;
 import com.startmywedding.modules.auth.service.RefreshTokenCookies;
 import com.startmywedding.modules.user.dto.response.UserResponse;
@@ -108,11 +109,13 @@ public class AuthController {
         authService.resetPassword(request.token(), request.newPassword());
     }
 
-    @Operation(summary = "Verify the email with the 6-digit code from the email; 204 also if already verified")
+    @Operation(summary = "Verify the email with the 6-digit code from the email. 204 (also if already verified); "
+            + "a vendor gets 200 {applicationToken, expiresIn} for the application form")
     @PostMapping("/verify-email")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void verifyEmail(@Valid @RequestBody VerifyEmailRequest request) {
-        authService.verifyEmail(request.email(), request.code());
+    public ResponseEntity<VerifyEmailResponse> verifyEmail(@Valid @RequestBody VerifyEmailRequest request) {
+        return authService.verifyEmail(request.email(), request.code())
+                .map(ResponseEntity::ok)
+                .orElseGet(() -> ResponseEntity.noContent().build());
     }
 
     @Operation(summary = "Email a new 6-digit code. Always 204 (also for unknown or verified emails); "

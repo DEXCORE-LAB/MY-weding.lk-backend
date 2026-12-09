@@ -21,6 +21,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.time.Instant;
+import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -44,6 +45,7 @@ import com.startmywedding.common.security.SecurityErrorHandler;
 import com.startmywedding.modules.auth.config.AuthConfig;
 import com.startmywedding.modules.auth.dto.response.AccessTokenResponse;
 import com.startmywedding.modules.auth.dto.response.LoginResponse;
+import com.startmywedding.modules.auth.dto.response.VerifyEmailResponse;
 import com.startmywedding.modules.auth.service.AuthService;
 import com.startmywedding.modules.auth.service.EmailVerificationService;
 import com.startmywedding.modules.auth.service.PasswordResetService;
@@ -460,6 +462,23 @@ class AuthControllerTest {
                 .andExpect(content().string(""));
         // Leading zero kept: the code is a string
         verify(authService).verifyEmail("couple@example.com", "042913");
+    }
+
+    @Test
+    void verifyEmailForAVendorReturns200WithTheApplicationToken() throws Exception {
+        when(authService.verifyEmail("vendor@example.com", "042913"))
+                .thenReturn(Optional.of(new VerifyEmailResponse("raw-application-token", 3600)));
+
+        mockMvc.perform(post("/api/v1/auth/verify-email").contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"email": "vendor@example.com", "code": "042913"}
+                        """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.applicationToken").value("raw-application-token"))
+                .andExpect(jsonPath("$.expiresIn").value(3600))
+                // Not a login: no access token, no cookie
+                .andExpect(jsonPath("$.accessToken").doesNotExist())
+                .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
     }
 
     @Test

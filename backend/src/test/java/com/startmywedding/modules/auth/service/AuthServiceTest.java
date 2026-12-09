@@ -45,6 +45,7 @@ import com.startmywedding.common.security.Role;
 import com.startmywedding.modules.auth.config.AuthProperties;
 import com.startmywedding.modules.auth.dto.request.LoginRequest;
 import com.startmywedding.modules.auth.dto.request.RegisterRequest;
+import com.startmywedding.modules.auth.dto.response.VerifyEmailResponse;
 import com.startmywedding.modules.auth.service.EmailVerificationService.VerifyResult;
 import com.startmywedding.modules.user.dto.UserAccount;
 import com.startmywedding.modules.user.dto.response.UserResponse;
@@ -65,11 +66,14 @@ class AuthServiceTest {
     private final RefreshTokenService refreshTokenService = mock(RefreshTokenService.class);
     private final PasswordResetService passwordResetService = mock(PasswordResetService.class);
     private final EmailVerificationService emailVerificationService = mock(EmailVerificationService.class);
+    private final VendorApplicationTokenService vendorApplicationTokenService = mock(VendorApplicationTokenService.class);
     private final EmailService emailService = mock(EmailService.class);
     private final AuthProperties authProperties = new AuthProperties(Duration.ofDays(7), false, Duration.ofMinutes(30),
-            Duration.ofMinutes(10), 5, Duration.ofSeconds(60), "dGVzdC1vbmx5LWVtYWlsLWNvZGUtc2VjcmV0LW5ldmVyLXVzZS1pbi1yZWFsLWFwcHMtMDEyMw==");
+            Duration.ofMinutes(10), 5, Duration.ofSeconds(60), "dGVzdC1vbmx5LWVtYWlsLWNvZGUtc2VjcmV0LW5ldmVyLXVzZS1pbi1yZWFsLWFwcHMtMDEyMw==",
+            Duration.ofMinutes(60));
     private final AuthService authService = new AuthService(userService, refreshTokenService, passwordResetService,
-            emailVerificationService, emailService, jwtService, passwordEncoder, authProperties, "http://localhost:5173");
+            emailVerificationService, vendorApplicationTokenService, emailService, jwtService, passwordEncoder,
+            authProperties, "http://localhost:5173");
 
     private final String passwordHash = passwordEncoder.encode("Password1");
 
@@ -328,7 +332,8 @@ class AuthServiceTest {
     @Test
     void resetLinkHandlesATrailingSlashInTheFrontendUrl() {
         AuthService withSlash = new AuthService(userService, refreshTokenService, passwordResetService,
-                emailVerificationService, emailService, jwtService, passwordEncoder, authProperties, "https://smw.example/");
+                emailVerificationService, vendorApplicationTokenService, emailService, jwtService, passwordEncoder,
+                authProperties, "https://smw.example/");
         when(userService.findAccountByEmail("couple@example.com")).thenReturn(Optional.of(account(true)));
         when(passwordResetService.createToken(1L)).thenReturn("abc_-XYZ");
 
@@ -386,9 +391,64 @@ class AuthServiceTest {
         unverifiedActiveUser();
         when(emailVerificationService.verify(1L, "042913")).thenReturn(VerifyResult.VERIFIED);
 
-        authService.verifyEmail("couple@example.com", "042913");
+        // A couple gets no application token: 204
+        assertThat(authService.verifyEmail("couple@example.com", "042913")).isEmpty();
 
         verify(emailVerificationService).verify(1L, "042913");
+        verifyNoInteractions(vendorApplicationTokenService);
+    }
+
+    // ---- verify: vendors get the application token (SMW-90) ----
+
+    @Test
+    void vendorWithTheRightCodeGetsAnApplicationToken() {
+        unverifiedVendor();
+        when(emailVerificationService.verify(2L, "042913")).thenReturn(VerifyResult.VERIFIED);
+        when(vendorApplicationTokenService.createToken(2L)).thenReturn("raw-application-token");
+        when(vendorApplicationTokenService.expiresInSeconds()).thenReturn(3600L);
+
+        assertThat(authService.verifyEmail("vendor@example.com", "042913"))
+                .contains(new VerifyEmailResponse("raw-application-token", 3600));
+
+        // The token only after the code was accepted
+        InOrder order = inOrder(emailVerificationService, vendorApplicationTokenService);
+        order.verify(emailVerificationService).verify(2L, "042913");
+        order.verify(vendorApplicationTokenService).createToken(2L);
+    }
+
+    @Test
+    void vendorWithAWrongOrLockedCodeGetsNoToken() {
+        unverifiedVendor();
+        when(emailVerificationService.verify(2L, "111111")).thenReturn(VerifyResult.INVALID);
+        when(emailVerificationService.verify(2L, "222222")).thenReturn(VerifyResult.LOCKED);
+
+        assertThatThrownBy(() -> authService.verifyEmail("vendor@example.com", "111111"))
+                .isInstanceOf(BadRequestException.class);
+        assertThatThrownBy(() -> authService.verifyEmail("vendor@example.com", "222222"))
+                .isInstanceOf(BadRequestException.class);
+        verifyNoInteractions(vendorApplicationTokenService);
+    }
+
+    @Test
+    void alreadyVerifiedVendorGetsNoTokenBecauseNoCodeWasChecked() {
+        when(userService.findAccountByEmail("vendor@example.com")).thenReturn(Optional.of(
+                vendorAccount(true, VendorAccountStatus.APPLICATION_NOT_SUBMITTED)));
+        when(userService.getById(2L)).thenReturn(vendorProfile(true));
+
+        assertThat(authService.verifyEmail("vendor@example.com", "000000")).isEmpty();
+        verifyNoInteractions(emailVerificationService, vendorApplicationTokenService);
+    }
+
+    private void unverifiedVendor() {
+        when(userService.findAccountByEmail("vendor@example.com")).thenReturn(Optional.of(
+                vendorAccount(true, VendorAccountStatus.EMAIL_NOT_VERIFIED)));
+        when(userService.getById(2L)).thenReturn(vendorProfile(false));
+    }
+
+    private static UserResponse vendorProfile(boolean emailVerified) {
+        return new UserResponse(2L, "vendor@example.com", Role.VENDOR, "Saman Studio", null, "ACTIVE",
+                emailVerified, Instant.parse("2026-12-03T10:00:00Z"),
+                emailVerified ? VendorAccountStatus.APPLICATION_NOT_SUBMITTED : VendorAccountStatus.EMAIL_NOT_VERIFIED);
     }
 
     @Test
@@ -718,6 +778,8 @@ class AuthServiceTest {
         verify(userService, times(3))
                 .restartVendorRegistration(2L, "NewPassword1", "Saman Studio", "+94771234567");
         verify(refreshTokenService, times(3)).revokeAllForUser(2L);
+        // An old application token never survives a re-apply
+        verify(vendorApplicationTokenService, times(3)).closeAll(2L);
         verify(emailService, times(3)).send(eq("vendor@example.com"),
                 eq("Your Start My Wedding verification code"), eq("verify-email"), any());
         // Re-apply never logs anyone in
@@ -752,6 +814,7 @@ class AuthServiceTest {
         verify(userService, never()).createUser(any(), any(), any(), any(), any());
         verify(userService, never()).restartVendorRegistration(anyLong(), any(), any(), any());
         verify(refreshTokenService, never()).revokeAllForUser(anyLong());
+        verify(vendorApplicationTokenService, never()).closeAll(anyLong());
         verify(emailVerificationService, never()).createCode(anyLong());
         verifyNoInteractions(emailService);
     }

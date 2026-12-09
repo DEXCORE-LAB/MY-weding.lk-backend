@@ -58,7 +58,8 @@ class EmailVerificationServiceDbTest {
         @Bean
         AuthProperties authProperties() {
             return new AuthProperties(Duration.ofDays(7), false, Duration.ofMinutes(30), Duration.ofMinutes(10), 5,
-                    Duration.ofSeconds(60), EmailVerificationServiceTest.TEST_CODE_SECRET);
+                    Duration.ofSeconds(60), EmailVerificationServiceTest.TEST_CODE_SECRET,
+                    Duration.ofMinutes(60));
         }
     }
 

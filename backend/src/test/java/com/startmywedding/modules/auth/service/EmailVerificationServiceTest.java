@@ -36,7 +36,8 @@ class EmailVerificationServiceTest {
     // Test-only key, never use it outside tests
     static final String TEST_CODE_SECRET = "dGVzdC1vbmx5LWVtYWlsLWNvZGUtc2VjcmV0LW5ldmVyLXVzZS1pbi1yZWFsLWFwcHMtMDEyMw==";
     private static final AuthProperties PROPERTIES = new AuthProperties(Duration.ofDays(7), false,
-            Duration.ofMinutes(30), Duration.ofMinutes(10), 5, Duration.ofSeconds(60), TEST_CODE_SECRET);
+            Duration.ofMinutes(30), Duration.ofMinutes(10), 5, Duration.ofSeconds(60), TEST_CODE_SECRET,
+            Duration.ofMinutes(60));
     private static final Long USER_ID = 1L;
 
     private final EmailVerificationTokenRepository repository = mock(EmailVerificationTokenRepository.class);

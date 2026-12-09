@@ -26,6 +26,7 @@ import com.startmywedding.modules.auth.dto.request.LoginRequest;
 import com.startmywedding.modules.auth.dto.request.RegisterRequest;
 import com.startmywedding.modules.auth.dto.response.AccessTokenResponse;
 import com.startmywedding.modules.auth.dto.response.LoginResponse;
+import com.startmywedding.modules.auth.dto.response.VerifyEmailResponse;
 import com.startmywedding.modules.user.dto.UserAccount;
 import com.startmywedding.modules.user.dto.response.UserResponse;
 import com.startmywedding.modules.user.entity.VendorAccountStatus;
@@ -51,6 +52,7 @@ public class AuthService {
     private final RefreshTokenService refreshTokenService;
     private final PasswordResetService passwordResetService;
     private final EmailVerificationService emailVerificationService;
+    private final VendorApplicationTokenService vendorApplicationTokenService;
     private final EmailService emailService;
     private final JwtService jwtService;
     private final PasswordEncoder passwordEncoder;
@@ -62,6 +64,7 @@ public class AuthService {
 
     public AuthService(UserService userService, RefreshTokenService refreshTokenService,
             PasswordResetService passwordResetService, EmailVerificationService emailVerificationService,
+            VendorApplicationTokenService vendorApplicationTokenService,
             EmailService emailService, JwtService jwtService,
             PasswordEncoder passwordEncoder, AuthProperties properties,
             @Value("${app.frontend-url}") String frontendUrl) {
@@ -69,6 +72,7 @@ public class AuthService {
         this.refreshTokenService = refreshTokenService;
         this.passwordResetService = passwordResetService;
         this.emailVerificationService = emailVerificationService;
+        this.vendorApplicationTokenService = vendorApplicationTokenService;
         this.emailService = emailService;
         this.jwtService = jwtService;
         this.passwordEncoder = passwordEncoder;
@@ -122,8 +126,9 @@ public class AuthService {
 
         UserResponse user = userService.restartVendorRegistration(account.id(), request.password(),
                 request.fullName(), request.phone());
-        // There shouldn't be any sessions, but a re-apply must never leave one behind
+        // There shouldn't be any sessions or open tokens, but a re-apply must never leave one behind
         refreshTokenService.revokeAllForUser(user.id());
+        vendorApplicationTokenService.closeAll(user.id());
         log.info("Vendor user {} registered again (was {})", user.id(), status);
         sendVerificationEmail(user.id(), user.email(), user.fullName());
         return user;
@@ -257,8 +262,10 @@ public class AuthService {
      * NOT @Transactional on purpose: verify() commits the counted try first, and only then do we
      * throw the 400. Inside one transaction the 400 would roll the count back
      * (see EmailVerificationServiceDbTest and verifyEmailIsNotTransactional).
+     * A vendor whose code was right gets the one-time application token (SMW-90); everyone else
+     * gets empty (204). Already verified → empty too: no code was checked, so no token.
      */
-    public void verifyEmail(String email, String code) {
+    public Optional<VerifyEmailResponse> verifyEmail(String email, String code) {
         // Unknown email gets the same answer as a wrong code, so it can't be used to find accounts
         UserAccount user = userService.findAccountByEmail(email)
                 .orElseThrow(() -> new BadRequestException(EmailVerificationService.INVALID_CODE));
@@ -268,7 +275,7 @@ public class AuthService {
         }
         // Sent twice, or the user already verified: not an error
         if (userService.getById(user.id()).emailVerified()) {
-            return;
+            return Optional.empty();
         }
 
         switch (emailVerificationService.verify(user.id(), code)) {
@@ -276,6 +283,13 @@ public class AuthService {
             case LOCKED -> throw new BadRequestException(EmailVerificationService.TOO_MANY_ATTEMPTS);
             case INVALID -> throw new BadRequestException(EmailVerificationService.INVALID_CODE);
         }
+        if (user.role() != Role.VENDOR) {
+            return Optional.empty();
+        }
+        // Own transaction, after the verify committed. If this fails, re-registering gives a new code.
+        String applicationToken = vendorApplicationTokenService.createToken(user.id());
+        log.info("Application token issued for vendor user {}", user.id());
+        return Optional.of(new VerifyEmailResponse(applicationToken, vendorApplicationTokenService.expiresInSeconds()));
     }
 
     /**
