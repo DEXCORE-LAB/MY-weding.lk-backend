@@ -156,6 +156,116 @@ class AuthServiceTest {
         verify(refreshTokenService, never()).create(anyLong());
     }
 
+    // ---- vendors: login and refresh only once approved (SMW-90) ----
+
+    @Test
+    void approvedVendorLogsIn() {
+        when(userService.findAccountByEmail("vendor@example.com"))
+                .thenReturn(Optional.of(vendorAccount(true, VendorAccountStatus.APPROVED)));
+        when(refreshTokenService.create(2L)).thenReturn("raw-refresh-token");
+
+        AuthService.LoginResult result = authService.login(new LoginRequest("vendor@example.com", "Password1"));
+
+        assertThat(result.body().user().role()).isEqualTo(Role.VENDOR);
+        assertThat(result.refreshToken()).isEqualTo("raw-refresh-token");
+    }
+
+    @Test
+    void vendorNotApprovedGets403WithTheRightCodeAndNoTokens() {
+        assertVendorLoginBlocked(VendorAccountStatus.EMAIL_NOT_VERIFIED, "VENDOR_REGISTRATION_INCOMPLETE",
+                "Your vendor registration isn't finished. Register again with this email to continue.");
+        assertVendorLoginBlocked(VendorAccountStatus.APPLICATION_NOT_SUBMITTED, "VENDOR_REGISTRATION_INCOMPLETE",
+                "Your vendor registration isn't finished. Register again with this email to continue.");
+        assertVendorLoginBlocked(VendorAccountStatus.PENDING_REVIEW, "VENDOR_PENDING_REVIEW",
+                "Your application is under review. We'll email you when it's decided.");
+        assertVendorLoginBlocked(VendorAccountStatus.REJECTED, "VENDOR_REJECTED",
+                "Your application was not approved. Check your email for the reasons, then register again to re-apply.");
+        // No status at all (hand-made row): fail closed
+        assertVendorLoginBlocked(null, "VENDOR_REGISTRATION_INCOMPLETE",
+                "Your vendor registration isn't finished. Register again with this email to continue.");
+
+        verify(refreshTokenService, never()).create(anyLong());
+    }
+
+    @Test
+    void vendorWithWrongPasswordGetsThePlain401SoTheStatusCantBeProbed() {
+        for (VendorAccountStatus status : VendorAccountStatus.values()) {
+            when(userService.findAccountByEmail("vendor@example.com"))
+                    .thenReturn(Optional.of(vendorAccount(true, status)));
+
+            assertThatThrownBy(() -> authService.login(new LoginRequest("vendor@example.com", "WrongPassword1")))
+                    .as(status.name())
+                    .isInstanceOf(UnauthorizedException.class)
+                    .hasMessage("Invalid email or password");
+        }
+    }
+
+    @Test
+    void disabledVendorGetsAccountDisabledWithoutACode() {
+        when(userService.findAccountByEmail("vendor@example.com"))
+                .thenReturn(Optional.of(vendorAccount(false, VendorAccountStatus.REJECTED)));
+
+        assertThatThrownBy(() -> authService.login(new LoginRequest("vendor@example.com", "Password1")))
+                .isInstanceOf(ForbiddenException.class)
+                .hasMessage("Account is disabled")
+                .satisfies(ex -> assertThat(((ForbiddenException) ex).getCode()).isNull());
+    }
+
+    @Test
+    void unverifiedCoupleCanStillLogIn() {
+        // account(true) is a couple; email_verified isn't checked for couples (PM decision)
+        when(userService.findAccountByEmail("couple@example.com")).thenReturn(Optional.of(account(true)));
+        when(refreshTokenService.create(1L)).thenReturn("raw-refresh-token");
+
+        assertThat(authService.login(new LoginRequest("couple@example.com", "Password1")).refreshToken())
+                .isEqualTo("raw-refresh-token");
+    }
+
+    @Test
+    void refreshForANotApprovedVendorRevokesEverythingAndReturns403WithTheCode() {
+        when(refreshTokenService.consume("old-refresh-token")).thenReturn(2L);
+        when(userService.findAccountById(2L))
+                .thenReturn(Optional.of(vendorAccount(true, VendorAccountStatus.REJECTED)));
+
+        assertThatThrownBy(() -> authService.refresh("old-refresh-token"))
+                .isInstanceOf(ForbiddenException.class)
+                .satisfies(ex -> assertThat(((ForbiddenException) ex).getCode()).isEqualTo("VENDOR_REJECTED"));
+        verify(refreshTokenService).revokeAllForUser(2L);
+        verify(refreshTokenService, never()).create(anyLong());
+    }
+
+    @Test
+    void refreshForAnApprovedVendorWorks() {
+        when(refreshTokenService.consume("old-refresh-token")).thenReturn(2L);
+        when(userService.findAccountById(2L))
+                .thenReturn(Optional.of(vendorAccount(true, VendorAccountStatus.APPROVED)));
+        when(refreshTokenService.create(2L)).thenReturn("new-refresh-token");
+
+        assertThat(authService.refresh("old-refresh-token").refreshToken()).isEqualTo("new-refresh-token");
+        verify(refreshTokenService, never()).revokeAllForUser(anyLong());
+    }
+
+    @Test
+    void refreshKeepsItsRevokesWhenItReturns403() throws Exception {
+        // The revoke above must be saved even though a 403 is thrown
+        Transactional tx = AuthService.class.getMethod("refresh", String.class).getAnnotation(Transactional.class);
+        assertThat(tx.noRollbackFor()).contains(ForbiddenException.class);
+    }
+
+    private void assertVendorLoginBlocked(VendorAccountStatus status, String code, String message) {
+        when(userService.findAccountByEmail("vendor@example.com")).thenReturn(Optional.of(vendorAccount(true, status)));
+
+        assertThatThrownBy(() -> authService.login(new LoginRequest("vendor@example.com", "Password1")))
+                .as(String.valueOf(status))
+                .isInstanceOf(ForbiddenException.class)
+                .hasMessage(message)
+                .satisfies(ex -> assertThat(((ForbiddenException) ex).getCode()).isEqualTo(code));
+    }
+
+    private UserAccount vendorAccount(boolean active, VendorAccountStatus status) {
+        return new UserAccount(2L, "vendor@example.com", passwordHash, Role.VENDOR, "Saman Studio", active, status);
+    }
+
     @Test
     void refreshWithBadTokenReturns401() {
         when(refreshTokenService.consume("bad"))

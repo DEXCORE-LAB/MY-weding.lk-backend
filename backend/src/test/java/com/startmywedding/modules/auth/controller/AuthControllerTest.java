@@ -233,7 +233,56 @@ class AuthControllerTest {
                         {"email": "couple@example.com", "password": "Password1"}
                         """))
                 .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.message").value("Account is disabled"));
+                .andExpect(jsonPath("$.message").value("Account is disabled"))
+                .andExpect(jsonPath("$.code").doesNotExist())
+                // Never a new session; any old cookie is deleted
+                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("refresh_token=;")))
+                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("Max-Age=0")));
+    }
+
+    @Test
+    void loginVendorNotApprovedReturns403WithTheCodeAndNoSession() throws Exception {
+        when(authService.login(any())).thenThrow(new ForbiddenException(
+                "Your application is under review. We'll email you when it's decided.", "VENDOR_PENDING_REVIEW"));
+
+        mockMvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"email": "vendor@example.com", "password": "Password1"}
+                        """))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.status").value(403))
+                .andExpect(jsonPath("$.error").value("Forbidden"))
+                .andExpect(jsonPath("$.code").value("VENDOR_PENDING_REVIEW"))
+                .andExpect(jsonPath("$.message").value("Your application is under review. We'll email you when it's decided."))
+                .andExpect(jsonPath("$.path").value("/api/v1/auth/login"))
+                .andExpect(jsonPath("$.accessToken").doesNotExist())
+                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("Max-Age=0")))
+                .andExpect(header().string(HttpHeaders.SET_COOKIE, not(containsString("raw-refresh-token"))));
+    }
+
+    @Test
+    void refreshForRejectedVendorReturns403WithCodeAndClearsTheCookie() throws Exception {
+        when(authService.refresh("old-refresh-token")).thenThrow(new ForbiddenException(
+                "Your application was not approved. Check your email for the reasons, then register again to re-apply.",
+                "VENDOR_REJECTED"));
+
+        mockMvc.perform(post("/api/v1/auth/refresh").cookie(new Cookie("refresh_token", "old-refresh-token")))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("VENDOR_REJECTED"))
+                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("refresh_token=;")))
+                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("Path=/api/v1/auth")))
+                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("Max-Age=0")));
+    }
+
+    @Test
+    void refreshForDisabledUserNowClearsTheCookieToo() throws Exception {
+        // The gap found in SMW-90 Step 0: the 403 used to leave the cookie in the browser
+        when(authService.refresh("old-refresh-token")).thenThrow(new ForbiddenException(AuthService.ACCOUNT_DISABLED));
+
+        mockMvc.perform(post("/api/v1/auth/refresh").cookie(new Cookie("refresh_token", "old-refresh-token")))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.message").value("Account is disabled"))
+                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("Max-Age=0")));
     }
 
     @Test

@@ -118,6 +118,30 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    void forbiddenWithACodeSendsTheCode() throws Exception {
+        mockMvc.perform(get("/api/v1/test/forbidden-code").header(HttpHeaders.AUTHORIZATION, coupleToken()))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error").value("Forbidden"))
+                .andExpect(jsonPath("$.message").value("Your application is under review."))
+                .andExpect(jsonPath("$.code").value("VENDOR_PENDING_REVIEW"))
+                .andExpect(jsonPath("$.fieldErrors").doesNotExist());
+    }
+
+    @Test
+    void forbiddenWithoutACodeLeavesTheKeyOut() throws Exception {
+        mockMvc.perform(get("/api/v1/test/forbidden").header(HttpHeaders.AUTHORIZATION, coupleToken()))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.message").value("Account is disabled"))
+                .andExpect(jsonPath("$.code").doesNotExist());
+    }
+
+    @Test
+    void otherErrorsHaveNoCode() throws Exception {
+        mockMvc.perform(get("/api/v1/test/duplicate").header(HttpHeaders.AUTHORIZATION, coupleToken()))
+                .andExpect(jsonPath("$.code").doesNotExist());
+    }
+
+    @Test
     void badRequestExceptionReturns400() throws Exception {
         mockMvc.perform(get("/api/v1/test/bad-request").header(HttpHeaders.AUTHORIZATION, coupleToken()))
                 .andExpect(status().isBadRequest())
@@ -308,6 +332,16 @@ class GlobalExceptionHandlerTest {
         @GetMapping("/api/v1/test/data-integrity")
         String dataIntegrity() {
             throw new DataIntegrityViolationException("Duplicate entry for key 'uk_users_email'");
+        }
+
+        @GetMapping("/api/v1/test/forbidden-code")
+        String forbiddenWithCode() {
+            throw new ForbiddenException("Your application is under review.", "VENDOR_PENDING_REVIEW");
+        }
+
+        @GetMapping("/api/v1/test/forbidden")
+        String forbidden() {
+            throw new ForbiddenException("Account is disabled");
         }
 
         @GetMapping("/api/v1/test/bad-request")

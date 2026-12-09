@@ -148,6 +148,12 @@ public class AuthService {
         if (!user.active()) {
             throw new ForbiddenException(ACCOUNT_DISABLED);
         }
+        // Vendors log in only once approved (SMW-90); nothing is issued before this point
+        Optional<VendorLoginBlock> block = vendorLoginBlock(user);
+        if (block.isPresent()) {
+            log.info("Login refused for vendor user {}: {}", user.id(), block.get());
+            throw block.get().toException();
+        }
 
         String accessToken = jwtService.generateAccessToken(user.id(), user.email(), user.role());
         String refreshToken = refreshTokenService.create(user.id());
@@ -166,6 +172,13 @@ public class AuthService {
         if (!user.active()) {
             refreshTokenService.revokeAllForUser(userId);
             throw new ForbiddenException(ACCOUNT_DISABLED);
+        }
+        // A session can't outlive a rejection: same rule as login, and every refresh token goes
+        Optional<VendorLoginBlock> block = vendorLoginBlock(user);
+        if (block.isPresent()) {
+            refreshTokenService.revokeAllForUser(userId);
+            log.info("Refresh refused for vendor user {}: {}", userId, block.get());
+            throw block.get().toException();
         }
 
         String accessToken = jwtService.generateAccessToken(user.id(), user.email(), user.role());
@@ -304,6 +317,14 @@ public class AuthService {
                 .encode()
                 .build()
                 .toUriString();
+    }
+
+    // Couples and admins are never blocked here
+    private static Optional<VendorLoginBlock> vendorLoginBlock(UserAccount user) {
+        if (user.role() != Role.VENDOR) {
+            return Optional.empty();
+        }
+        return VendorLoginBlock.forStatus(user.vendorStatus());
     }
 
     private long expiresInSeconds() {
