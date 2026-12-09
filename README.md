@@ -38,6 +38,20 @@ openssl rand -base64 64 | tr -d '\n'
 $b = New-Object byte[] 64; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b)
 ```
 
+`EMAIL_VERIFICATION_CODE_SECRET` is the key for hashing the 6-digit email verification
+codes. It is required: the app and `docker compose up` stop without it. Use your own value,
+never the JWT secret. Paste the output into `.env` as one line, no quotes:
+
+```bash
+# Git Bash
+openssl rand -base64 32
+```
+
+```powershell
+# PowerShell
+$b = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b)
+```
+
 ## Run everything in Docker
 
 From the repo root:
