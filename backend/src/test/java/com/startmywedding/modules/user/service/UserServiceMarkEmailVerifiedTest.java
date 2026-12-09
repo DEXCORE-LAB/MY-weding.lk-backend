@@ -17,6 +17,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import com.startmywedding.common.exception.ResourceNotFoundException;
 import com.startmywedding.common.security.Role;
 import com.startmywedding.modules.user.entity.User;
+import com.startmywedding.modules.user.entity.VendorAccountStatus;
 import com.startmywedding.modules.user.repository.UserRepository;
 
 // markEmailVerified with a mocked repository. No database.
@@ -29,7 +30,7 @@ class UserServiceMarkEmailVerifiedTest {
     @Test
     void verifiesAnUnverifiedUser() {
         User user = user(false);
-        when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+        when(userRepository.findWithLockById(1L)).thenReturn(Optional.of(user));
 
         assertThat(userService.markEmailVerified(1L)).isTrue();
 
@@ -39,7 +40,7 @@ class UserServiceMarkEmailVerifiedTest {
 
     @Test
     void alreadyVerifiedUserIsLeftAlone() {
-        when(userRepository.findById(1L)).thenReturn(Optional.of(user(true)));
+        when(userRepository.findWithLockById(1L)).thenReturn(Optional.of(user(true)));
 
         assertThat(userService.markEmailVerified(1L)).isFalse();
 
@@ -47,8 +48,32 @@ class UserServiceMarkEmailVerifiedTest {
     }
 
     @Test
+    void vendorMovesOnToTheApplicationStep() {
+        User vendor = user(false);
+        vendor.setRole(Role.VENDOR);
+        vendor.startVendorRegistration();
+        when(userRepository.findWithLockById(1L)).thenReturn(Optional.of(vendor));
+
+        assertThat(userService.markEmailVerified(1L)).isTrue();
+
+        assertThat(vendor.isEmailVerified()).isTrue();
+        assertThat(vendor.getVendorStatus()).isEqualTo(VendorAccountStatus.APPLICATION_NOT_SUBMITTED);
+        verify(userRepository).save(vendor);
+    }
+
+    @Test
+    void coupleGetsNoVendorStatus() {
+        User couple = user(false);
+        when(userRepository.findWithLockById(1L)).thenReturn(Optional.of(couple));
+
+        userService.markEmailVerified(1L);
+
+        assertThat(couple.getVendorStatus()).isNull();
+    }
+
+    @Test
     void unknownUserReturns404() {
-        when(userRepository.findById(9L)).thenReturn(Optional.empty());
+        when(userRepository.findWithLockById(9L)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> userService.markEmailVerified(9L))
                 .isInstanceOf(ResourceNotFoundException.class);

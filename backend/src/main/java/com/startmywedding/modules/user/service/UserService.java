@@ -20,6 +20,7 @@ import com.startmywedding.modules.user.dto.response.UserResponse;
 import com.startmywedding.modules.user.entity.User;
 import com.startmywedding.modules.user.event.PasswordChangedEvent;
 import com.startmywedding.modules.user.entity.UserStatus;
+import com.startmywedding.modules.user.entity.VendorAccountStatus;
 import com.startmywedding.modules.user.repository.UserRepository;
 
 /**
@@ -60,6 +61,9 @@ public class UserService {
         user.setFullName(fullName.trim());
         user.setPhone(phone == null || phone.isBlank() ? null : phone.trim());
         user.setRole(role);
+        if (role == Role.VENDOR) {
+            user.startVendorRegistration();
+        }
 
         try {
             return toResponse(userRepository.saveAndFlush(user));
@@ -88,15 +92,19 @@ public class UserService {
 
     /**
      * Sets email_verified. Returns true if it changed, false if it was already verified.
+     * A vendor also moves on to APPLICATION_NOT_SUBMITTED (SMW-90).
      */
     @Transactional
     public boolean markEmailVerified(Long userId) {
-        User user = userRepository.findById(userId)
+        User user = userRepository.findWithLockById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found"));
         if (user.isEmailVerified()) {
             return false;
         }
         user.setEmailVerified(true);
+        if (user.getVendorStatus() == VendorAccountStatus.EMAIL_NOT_VERIFIED) {
+            user.moveVendorStatus(VendorAccountStatus.APPLICATION_NOT_SUBMITTED);
+        }
         userRepository.save(user);
         return true;
     }

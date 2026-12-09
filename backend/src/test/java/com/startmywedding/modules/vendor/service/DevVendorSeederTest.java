@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -28,7 +29,9 @@ import com.startmywedding.common.config.JpaConfig;
 import com.startmywedding.common.exception.ResourceNotFoundException;
 import com.startmywedding.common.security.Role;
 import com.startmywedding.common.response.PageResponse;
+import com.startmywedding.modules.user.entity.VendorAccountStatus;
 import com.startmywedding.modules.user.service.UserService;
+import com.startmywedding.modules.user.service.VendorAccountService;
 import com.startmywedding.modules.vendor.dto.response.CategoryAttributeResponse;
 import com.startmywedding.modules.vendor.dto.response.CategoryResponse;
 import com.startmywedding.modules.vendor.dto.response.PackageAttributeResponse;
@@ -50,7 +53,7 @@ import jakarta.persistence.EntityManager;
 // The seeder is built by hand with a chosen password, so @Profile("dev") isn't needed here.
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Import({ JpaConfig.class, UserService.class, VendorQueryService.class, DevVendorSeederTest.FastPasswords.class })
+@Import({ JpaConfig.class, UserService.class, VendorAccountService.class, VendorQueryService.class, DevVendorSeederTest.FastPasswords.class })
 @Testcontainers(disabledWithoutDocker = true)
 class DevVendorSeederTest {
 
@@ -71,6 +74,9 @@ class DevVendorSeederTest {
 
     @Autowired
     private UserService userService;
+
+    @Autowired
+    private VendorAccountService vendorAccountService;
 
     @Autowired
     private VendorQueryService queryService;
@@ -140,6 +146,19 @@ class DevVendorSeederTest {
         assertThat(verified("demo.couple01@example.com")).isTrue();
         assertThat(verified("demo.vendor01@example.com")).isTrue();
         assertThat(verified("demo.vendor26@example.com")).isTrue();
+    }
+
+    @Test
+    void demoVendorAccountStatusesMatchTheirVendorRows() {
+        seeder(PASSWORD).run(null);
+        clear();
+
+        // 01-24 approved, 25-26 pending (SMW-90)
+        assertThat(vendorStatus("demo.vendor01@example.com")).contains(VendorAccountStatus.APPROVED);
+        assertThat(vendorStatus("demo.vendor24@example.com")).contains(VendorAccountStatus.APPROVED);
+        assertThat(vendorStatus("demo.vendor25@example.com")).contains(VendorAccountStatus.PENDING_REVIEW);
+        assertThat(vendorStatus("demo.vendor26@example.com")).contains(VendorAccountStatus.PENDING_REVIEW);
+        assertThat(vendorStatus("demo.couple01@example.com")).isEmpty();
     }
 
     @Test
@@ -300,8 +319,12 @@ class DevVendorSeederTest {
     }
 
     private DevVendorSeeder seeder(String password) {
-        return new DevVendorSeeder(userService, categoryRepository, attributeRepository, vendorRepository,
+        return new DevVendorSeeder(userService, vendorAccountService, categoryRepository, attributeRepository, vendorRepository,
                 packageRepository, valueRepository, password);
+    }
+
+    private Optional<VendorAccountStatus> vendorStatus(String email) {
+        return vendorAccountService.getStatus(userService.findAccountByEmail(email).orElseThrow().id());
     }
 
     private boolean verified(String email) {
