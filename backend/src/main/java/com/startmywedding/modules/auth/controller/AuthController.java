@@ -52,7 +52,8 @@ public class AuthController {
         return authService.register(request, Role.COUPLE);
     }
 
-    @Operation(summary = "Register a vendor account (user only, the vendor profile comes later)")
+    @Operation(summary = "Register a vendor account (user only, the vendor profile comes later). "
+            + "Same email again re-applies unless approved (409) or under review (409); 429 within 60s of the last code")
     @PostMapping("/register/vendor")
     @ResponseStatus(HttpStatus.CREATED)
     public UserResponse registerVendor(@Valid @RequestBody RegisterRequest request) {

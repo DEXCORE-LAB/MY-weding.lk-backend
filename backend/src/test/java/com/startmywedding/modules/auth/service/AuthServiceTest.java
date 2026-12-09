@@ -10,6 +10,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -47,6 +48,7 @@ import com.startmywedding.modules.auth.dto.request.RegisterRequest;
 import com.startmywedding.modules.auth.service.EmailVerificationService.VerifyResult;
 import com.startmywedding.modules.user.dto.UserAccount;
 import com.startmywedding.modules.user.dto.response.UserResponse;
+import com.startmywedding.modules.user.entity.VendorAccountStatus;
 import com.startmywedding.modules.user.service.UserService;
 
 /**
@@ -523,14 +525,140 @@ class AuthServiceTest {
         verifyNoInteractions(emailVerificationService, emailService);
     }
 
+    // ---- register: existing emails and vendor re-apply (SMW-90) ----
+
+    private static final RegisterRequest VENDOR_REQUEST =
+            new RegisterRequest("vendor@example.com", "NewPassword1", "Saman Studio", "+94771234567");
+
+    @Test
+    void vendorRegisterWithACoupleOrAdminEmailIs409() {
+        for (Role role : new Role[] { Role.COUPLE, Role.ADMIN }) {
+            when(userService.findAccountByEmail("vendor@example.com"))
+                    .thenReturn(Optional.of(existing(role, true, null)));
+
+            assertThatThrownBy(() -> authService.register(VENDOR_REQUEST, Role.VENDOR))
+                    .isInstanceOf(DuplicateResourceException.class)
+                    .hasMessage("Email already registered");
+        }
+        assertNothingChangedOrSent();
+    }
+
+    @Test
+    void vendorRegisterWithAnApprovedVendorEmailIs409() {
+        when(userService.findAccountByEmail("vendor@example.com"))
+                .thenReturn(Optional.of(existing(Role.VENDOR, true, VendorAccountStatus.APPROVED)));
+
+        assertThatThrownBy(() -> authService.register(VENDOR_REQUEST, Role.VENDOR))
+                .isInstanceOf(DuplicateResourceException.class)
+                .hasMessage("Email already registered");
+        assertNothingChangedOrSent();
+    }
+
+    @Test
+    void vendorRegisterUnderReviewIs409WithItsOwnMessage() {
+        when(userService.findAccountByEmail("vendor@example.com"))
+                .thenReturn(Optional.of(existing(Role.VENDOR, true, VendorAccountStatus.PENDING_REVIEW)));
+
+        assertThatThrownBy(() -> authService.register(VENDOR_REQUEST, Role.VENDOR))
+                .isInstanceOf(DuplicateResourceException.class)
+                .hasMessage("Your application is already under review.");
+        assertNothingChangedOrSent();
+    }
+
+    @Test
+    void disabledVendorCantReapplyWhateverItsStatus() {
+        for (VendorAccountStatus status : VendorAccountStatus.values()) {
+            when(userService.findAccountByEmail("vendor@example.com"))
+                    .thenReturn(Optional.of(existing(Role.VENDOR, false, status)));
+
+            assertThatThrownBy(() -> authService.register(VENDOR_REQUEST, Role.VENDOR))
+                    .as(status.name())
+                    .isInstanceOf(DuplicateResourceException.class)
+                    .hasMessage("Email already registered");
+        }
+        assertNothingChangedOrSent();
+    }
+
+    @Test
+    void vendorWithoutAStatusCantReapply() {
+        // Only possible with hand-written SQL; fail closed
+        when(userService.findAccountByEmail("vendor@example.com"))
+                .thenReturn(Optional.of(existing(Role.VENDOR, true, null)));
+
+        assertThatThrownBy(() -> authService.register(VENDOR_REQUEST, Role.VENDOR))
+                .hasMessage("Email already registered");
+        assertNothingChangedOrSent();
+    }
+
+    @Test
+    void vendorCanReapplyFromEachOpenStatus() {
+        for (VendorAccountStatus status : new VendorAccountStatus[] { VendorAccountStatus.EMAIL_NOT_VERIFIED,
+                VendorAccountStatus.APPLICATION_NOT_SUBMITTED, VendorAccountStatus.REJECTED }) {
+            UserResponse restarted = registered(2L, "vendor@example.com", "Saman Studio", Role.VENDOR);
+            when(userService.findAccountByEmail("vendor@example.com"))
+                    .thenReturn(Optional.of(existing(Role.VENDOR, true, status)));
+            when(userService.restartVendorRegistration(2L, "NewPassword1", "Saman Studio", "+94771234567"))
+                    .thenReturn(restarted);
+            when(emailVerificationService.createCode(2L)).thenReturn("042913");
+
+            assertThat(authService.register(VENDOR_REQUEST, Role.VENDOR)).as(status.name()).isEqualTo(restarted);
+        }
+
+        verify(userService, never()).createUser(any(), any(), any(), any(), any());
+        verify(userService, times(3))
+                .restartVendorRegistration(2L, "NewPassword1", "Saman Studio", "+94771234567");
+        verify(refreshTokenService, times(3)).revokeAllForUser(2L);
+        verify(emailService, times(3)).send(eq("vendor@example.com"),
+                eq("Your Start My Wedding verification code"), eq("verify-email"), any());
+        // Re-apply never logs anyone in
+        verify(refreshTokenService, never()).create(anyLong());
+    }
+
+    @Test
+    void reapplyChecksTheCooldownFirstAndChangesNothingOn429() {
+        when(userService.findAccountByEmail("vendor@example.com"))
+                .thenReturn(Optional.of(existing(Role.VENDOR, true, VendorAccountStatus.REJECTED)));
+        when(emailVerificationService.secondsUntilResendAllowed(2L)).thenReturn(42L);
+
+        assertThatThrownBy(() -> authService.register(VENDOR_REQUEST, Role.VENDOR))
+                .isInstanceOf(TooManyRequestsException.class)
+                .hasMessage("Please wait 42 seconds before requesting a new code.")
+                .satisfies(ex -> assertThat(((TooManyRequestsException) ex).getRetryAfterSeconds()).isEqualTo(42));
+        assertNothingChangedOrSent();
+    }
+
+    @Test
+    void coupleRegisterNeverReappliesAVendorAccount() {
+        RegisterRequest request = new RegisterRequest("vendor@example.com", "Password1", "Nimal Perera", null);
+        when(userService.createUser(any(), any(), any(), any(), any()))
+                .thenThrow(new DuplicateResourceException("Email already registered"));
+
+        assertThatThrownBy(() -> authService.register(request, Role.COUPLE))
+                .hasMessage("Email already registered");
+        verify(userService, never()).restartVendorRegistration(anyLong(), any(), any(), any());
+    }
+
+    private void assertNothingChangedOrSent() {
+        verify(userService, never()).createUser(any(), any(), any(), any(), any());
+        verify(userService, never()).restartVendorRegistration(anyLong(), any(), any(), any());
+        verify(refreshTokenService, never()).revokeAllForUser(anyLong());
+        verify(emailVerificationService, never()).createCode(anyLong());
+        verifyNoInteractions(emailService);
+    }
+
+    private UserAccount existing(Role role, boolean active, VendorAccountStatus vendorStatus) {
+        return new UserAccount(2L, "vendor@example.com", passwordHash, role, "Old Name", active, vendorStatus);
+    }
+
     private static UserResponse profile(boolean emailVerified) {
         return new UserResponse(1L, "couple@example.com", Role.COUPLE, "Nimal Perera", null, "ACTIVE",
-                emailVerified, Instant.parse("2026-12-03T10:00:00Z"));
+                emailVerified, Instant.parse("2026-12-03T10:00:00Z"), null);
     }
 
     private static UserResponse registered(Long id, String email, String fullName, Role role) {
         return new UserResponse(id, email, role, fullName, null, "ACTIVE", false,
-                Instant.parse("2026-12-03T10:00:00Z"));
+                Instant.parse("2026-12-03T10:00:00Z"),
+                role == Role.VENDOR ? VendorAccountStatus.EMAIL_NOT_VERIFIED : null);
     }
 
     private void unverifiedActiveUser() {

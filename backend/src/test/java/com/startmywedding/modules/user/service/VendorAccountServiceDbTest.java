@@ -90,6 +90,27 @@ class VendorAccountServiceDbTest {
     }
 
     @Test
+    void rejectedVendorReappliesAndCanVerifyAgain() {
+        Long id = create("vendor@example.com", Role.VENDOR);
+        userService.markEmailVerified(id);
+        vendorAccountService.submitApplication(id);
+        vendorAccountService.reject(id);
+        clear();
+
+        userService.restartVendorRegistration(id, "NewPassword1", "New Name", null);
+        clear();
+
+        assertThat(statusColumn(id)).isEqualTo("EMAIL_NOT_VERIFIED");
+        assertThat(userService.getById(id).emailVerified()).isFalse();
+        assertThat(userService.getById(id).fullName()).isEqualTo("New Name");
+
+        // The new code's verify works again, because email_verified was reset
+        assertThat(userService.markEmailVerified(id)).isTrue();
+        clear();
+        assertThat(statusColumn(id)).isEqualTo("APPLICATION_NOT_SUBMITTED");
+    }
+
+    @Test
     void databaseRefusesAVendorStatusOnACouple() {
         Long coupleId = create("couple@example.com", Role.COUPLE);
 

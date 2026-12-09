@@ -3,6 +3,7 @@ package com.startmywedding.modules.auth.controller;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasItems;
 import static org.hamcrest.Matchers.not;
+import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -48,6 +49,7 @@ import com.startmywedding.modules.auth.service.EmailVerificationService;
 import com.startmywedding.modules.auth.service.PasswordResetService;
 import com.startmywedding.modules.auth.service.RefreshTokenCookies;
 import com.startmywedding.modules.user.dto.response.UserResponse;
+import com.startmywedding.modules.user.entity.VendorAccountStatus;
 
 import jakarta.servlet.http.Cookie;
 
@@ -103,8 +105,43 @@ class AuthControllerTest {
         mockMvc.perform(post("/api/v1/auth/register/vendor").contentType(MediaType.APPLICATION_JSON)
                 .content(VALID_REGISTER_BODY))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.role").value("VENDOR"));
+                .andExpect(jsonPath("$.role").value("VENDOR"))
+                .andExpect(jsonPath("$.vendorStatus").value("EMAIL_NOT_VERIFIED"))
+                .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
         verify(authService).register(any(), eq(Role.VENDOR));
+    }
+
+    @Test
+    void coupleHasANullVendorStatus() throws Exception {
+        when(authService.register(any(), eq(Role.COUPLE))).thenReturn(user(1L, "couple@example.com", Role.COUPLE));
+
+        mockMvc.perform(post("/api/v1/auth/register/couple").contentType(MediaType.APPLICATION_JSON)
+                .content(VALID_REGISTER_BODY))
+                .andExpect(status().isCreated())
+                // The key is there, with null
+                .andExpect(jsonPath("$.vendorStatus").value(nullValue()));
+    }
+
+    @Test
+    void vendorRegisterUnderReviewReturns409WithItsMessage() throws Exception {
+        when(authService.register(any(), eq(Role.VENDOR)))
+                .thenThrow(new DuplicateResourceException(AuthService.APPLICATION_UNDER_REVIEW));
+
+        mockMvc.perform(post("/api/v1/auth/register/vendor").contentType(MediaType.APPLICATION_JSON)
+                .content(VALID_REGISTER_BODY))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value("Your application is already under review."));
+    }
+
+    @Test
+    void vendorReapplyWithinTheCooldownReturns429WithRetryAfter() throws Exception {
+        when(authService.register(any(), eq(Role.VENDOR)))
+                .thenThrow(new TooManyRequestsException("Please wait 42 seconds before requesting a new code.", 42));
+
+        mockMvc.perform(post("/api/v1/auth/register/vendor").contentType(MediaType.APPLICATION_JSON)
+                .content(VALID_REGISTER_BODY))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(header().string(HttpHeaders.RETRY_AFTER, "42"));
     }
 
     @Test
@@ -528,6 +565,7 @@ class AuthControllerTest {
 
     private static UserResponse user(Long id, String email, Role role) {
         return new UserResponse(id, email, role, "Nimal Perera", "+94771234567", "ACTIVE", false,
-                Instant.parse("2026-11-25T10:00:00Z"));
+                Instant.parse("2026-11-25T10:00:00Z"),
+                role == Role.VENDOR ? VendorAccountStatus.EMAIL_NOT_VERIFIED : null);
     }
 }

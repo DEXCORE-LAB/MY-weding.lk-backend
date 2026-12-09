@@ -91,6 +91,31 @@ public class UserService {
     }
 
     /**
+     * Vendor re-apply (SMW-90): new password, name and phone, email unverified again, status
+     * back to EMAIL_NOT_VERIFIED. Only from EMAIL_NOT_VERIFIED, APPLICATION_NOT_SUBMITTED or
+     * REJECTED (the status rules refuse the rest). No login needed, so it sends no
+     * "password changed" email; the caller emails a new code. Old application data stays.
+     */
+    @Transactional
+    public UserResponse restartVendorRegistration(Long userId, String rawPassword, String fullName, String phone) {
+        if (rawPassword.getBytes(StandardCharsets.UTF_8).length > MAX_PASSWORD_BYTES) {
+            throw new BadRequestException("Password is too long");
+        }
+        User user = userRepository.findWithLockById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+        // Checked again under the lock: a disabled account is never reopened
+        if (user.getStatus() != UserStatus.ACTIVE) {
+            throw new DuplicateResourceException(EMAIL_ALREADY_REGISTERED);
+        }
+        user.moveVendorStatus(VendorAccountStatus.EMAIL_NOT_VERIFIED);
+        user.setPasswordHash(passwordEncoder.encode(rawPassword));
+        user.setFullName(fullName.trim());
+        user.setPhone(phone == null || phone.isBlank() ? null : phone.trim());
+        user.setEmailVerified(false);
+        return toResponse(userRepository.save(user));
+    }
+
+    /**
      * Sets email_verified. Returns true if it changed, false if it was already verified.
      * A vendor also moves on to APPLICATION_NOT_SUBMITTED (SMW-90).
      */
@@ -140,11 +165,12 @@ public class UserService {
 
     private static UserAccount toAccount(User user) {
         return new UserAccount(user.getId(), user.getEmail(), user.getPasswordHash(), user.getRole(),
-                user.getFullName(), user.getStatus() == UserStatus.ACTIVE);
+                user.getFullName(), user.getStatus() == UserStatus.ACTIVE, user.getVendorStatus());
     }
 
     private static UserResponse toResponse(User user) {
         return new UserResponse(user.getId(), user.getEmail(), user.getRole(), user.getFullName(),
-                user.getPhone(), user.getStatus().name(), user.isEmailVerified(), user.getCreatedAt());
+                user.getPhone(), user.getStatus().name(), user.isEmailVerified(), user.getCreatedAt(),
+                user.getVendorStatus());
     }
 }

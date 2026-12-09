@@ -15,6 +15,7 @@ import org.springframework.web.util.UriComponentsBuilder;
 
 import com.startmywedding.common.email.EmailService;
 import com.startmywedding.common.exception.BadRequestException;
+import com.startmywedding.common.exception.DuplicateResourceException;
 import com.startmywedding.common.exception.ForbiddenException;
 import com.startmywedding.common.exception.TooManyRequestsException;
 import com.startmywedding.common.exception.UnauthorizedException;
@@ -27,6 +28,7 @@ import com.startmywedding.modules.auth.dto.response.AccessTokenResponse;
 import com.startmywedding.modules.auth.dto.response.LoginResponse;
 import com.startmywedding.modules.user.dto.UserAccount;
 import com.startmywedding.modules.user.dto.response.UserResponse;
+import com.startmywedding.modules.user.entity.VendorAccountStatus;
 import com.startmywedding.modules.user.service.UserService;
 
 @Service
@@ -35,6 +37,7 @@ public class AuthService {
     // Same message for unknown email and wrong password, so nobody can test which emails exist.
     public static final String INVALID_CREDENTIALS = "Invalid email or password";
     public static final String ACCOUNT_DISABLED = "Account is disabled";
+    public static final String APPLICATION_UNDER_REVIEW = "Your application is already under review.";
 
     static final String RESET_EMAIL_SUBJECT = "Reset your Start My Wedding password";
     static final String RESET_EMAIL_TEMPLATE = "password-reset";
@@ -76,14 +79,52 @@ public class AuthService {
 
     /**
      * No @Transactional: createUser has committed the user before the verification code is made.
+     * A vendor email that isn't approved or under review can register again (re-apply, SMW-90).
+     * Never logs anyone in.
      */
     public UserResponse register(RegisterRequest request, Role role) {
         // Admins are never created through registration.
         if (role == Role.ADMIN) {
             throw new IllegalArgumentException("Admins can't register");
         }
+        if (role == Role.VENDOR) {
+            Optional<UserAccount> existing = userService.findAccountByEmail(request.email());
+            if (existing.isPresent()) {
+                return reapplyAsVendor(existing.get(), request);
+            }
+        }
+        // Couples: any existing email -> 409 from createUser
         UserResponse user = userService.createUser(request.email(), request.password(), request.fullName(),
                 request.phone(), role);
+        sendVerificationEmail(user.id(), user.email(), user.fullName());
+        return user;
+    }
+
+    // Same email registers as a vendor again: new password/name, new code, back to EMAIL_NOT_VERIFIED
+    private UserResponse reapplyAsVendor(UserAccount account, RegisterRequest request) {
+        VendorAccountStatus status = account.vendorStatus();
+        if (status == VendorAccountStatus.PENDING_REVIEW && account.active()) {
+            throw new DuplicateResourceException(APPLICATION_UNDER_REVIEW);
+        }
+        boolean canReapply = status == VendorAccountStatus.EMAIL_NOT_VERIFIED
+                || status == VendorAccountStatus.APPLICATION_NOT_SUBMITTED
+                || status == VendorAccountStatus.REJECTED;
+        // Couples, admins, approved or disabled accounts (and a vendor with no status)
+        if (account.role() != Role.VENDOR || !account.active() || !canReapply) {
+            throw new DuplicateResourceException(UserService.EMAIL_ALREADY_REGISTERED);
+        }
+
+        // Cooldown first, so a 429 changes nothing
+        long secondsLeft = emailVerificationService.secondsUntilResendAllowed(account.id());
+        if (secondsLeft > 0) {
+            throw new TooManyRequestsException(resendWaitMessage(secondsLeft), secondsLeft);
+        }
+
+        UserResponse user = userService.restartVendorRegistration(account.id(), request.password(),
+                request.fullName(), request.phone());
+        // There shouldn't be any sessions, but a re-apply must never leave one behind
+        refreshTokenService.revokeAllForUser(user.id());
+        log.info("Vendor user {} registered again (was {})", user.id(), status);
         sendVerificationEmail(user.id(), user.email(), user.fullName());
         return user;
     }
