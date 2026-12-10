@@ -80,6 +80,10 @@ public class Vendor extends BaseEntity {
     @Column(name = "instagram_url", length = 255)
     private String instagramUrl;
 
+    // True only when the latest application came with a PDF
+    @Column(name = "verified_document", nullable = false)
+    private boolean verifiedDocument = false;
+
     @Enumerated(EnumType.STRING)
     @JdbcTypeCode(SqlTypes.VARCHAR)
     @Column(name = "status", nullable = false, length = 20)
