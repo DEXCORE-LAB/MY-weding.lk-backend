@@ -92,6 +92,18 @@ class VendorApplicationSubmitServiceTest {
     }
 
     @Test
+    void missingTokenGives401WithCodeWithoutCallingTheGateway() {
+        for (String token : new String[] { null, "", "   " }) {
+            assertThatThrownBy(() -> service.submit(token, request, pdf))
+                    .isInstanceOfSatisfying(UnauthorizedException.class, ex -> {
+                        assertThat(ex.getCode()).isEqualTo(VendorApplicationErrorCodes.APPLICATION_TOKEN_INVALID);
+                        assertThat(ex.getMessage()).isEqualTo(VendorApplicationErrorCodes.INVALID_TOKEN_MESSAGE);
+                    });
+        }
+        verifyNoInteractions(gateway, validator, storage, writer);
+    }
+
+    @Test
     void badTokenStopsBeforeAnything() {
         when(gateway.requireApplicant(TOKEN)).thenThrow(new UnauthorizedException("Invalid or expired application token"));
 

@@ -49,6 +49,9 @@ public class GlobalExceptionHandler {
 
     private static final String VALIDATION_FAILED = "Validation failed";
 
+    // 413 code for every upload size limit
+    public static final String FILE_TOO_LARGE = "FILE_TOO_LARGE";
+
     // ---- Our own exceptions ----
 
     @ExceptionHandler(ResourceNotFoundException.class)
@@ -80,7 +83,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(UnauthorizedException.class)
     public ResponseEntity<ErrorResponse> handleUnauthorized(UnauthorizedException ex, HttpServletRequest request) {
         log.debug("Unauthorized on {}: {}", request.getRequestURI(), ex.getMessage());
-        return build(HttpStatus.UNAUTHORIZED, ex.getMessage(), request);
+        return withCode(HttpStatus.UNAUTHORIZED, ex.getMessage(), request, ex.getCode());
     }
 
     @ExceptionHandler(ForbiddenException.class)
@@ -192,12 +195,11 @@ public class GlobalExceptionHandler {
 
     // ---- File uploads ----
 
-    // Over the multipart size limits.
-    @ExceptionHandler(MaxUploadSizeExceededException.class)
-    public ResponseEntity<ErrorResponse> handleMaxUploadSize(MaxUploadSizeExceededException ex,
-            HttpServletRequest request) {
+    // Over a size limit. KL's FileTooLargeException (SMW-91) joins this list: whoever merges second adds it.
+    @ExceptionHandler({ MaxUploadSizeExceededException.class })
+    public ResponseEntity<ErrorResponse> handleMaxUploadSize(Exception ex, HttpServletRequest request) {
         log.debug("Upload too large on {}", request.getRequestURI());
-        return build(HttpStatus.CONTENT_TOO_LARGE, "File is too large", request);
+        return withCode(HttpStatus.CONTENT_TOO_LARGE, "File is too large", request, FILE_TOO_LARGE);
     }
 
     // Broken upload, e.g. cut off.

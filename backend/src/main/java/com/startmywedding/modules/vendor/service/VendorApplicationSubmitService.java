@@ -5,6 +5,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
+import com.startmywedding.common.exception.UnauthorizedException;
 import com.startmywedding.modules.vendor.dto.request.VendorApplicationRequest;
 import com.startmywedding.modules.vendor.dto.response.VendorApplicationResponse;
 import com.startmywedding.modules.vendor.service.port.ApplicationProofStorage;
@@ -34,6 +35,11 @@ public class VendorApplicationSubmitService {
     }
 
     public VendorApplicationResponse submit(String token, VendorApplicationRequest request, MultipartFile proof) {
+        // Missing header gets the same 401 as a wrong token
+        if (token == null || token.isBlank()) {
+            throw new UnauthorizedException(VendorApplicationErrorCodes.INVALID_TOKEN_MESSAGE,
+                    VendorApplicationErrorCodes.APPLICATION_TOKEN_INVALID);
+        }
         Long userId = gateway.requireApplicant(token);
         validator.checkCanApply(userId);
         ApplicationSubmission submission = validator.validate(request, proof);

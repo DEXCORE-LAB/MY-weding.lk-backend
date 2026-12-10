@@ -258,7 +258,27 @@ class GlobalExceptionHandlerTest {
                 .andExpect(jsonPath("$.status").value(413))
                 .andExpect(jsonPath("$.error").value("Content Too Large"))
                 .andExpect(jsonPath("$.message").value("File is too large"))
+                .andExpect(jsonPath("$.code").value("FILE_TOO_LARGE"))
                 .andExpect(jsonPath("$.fieldErrors").doesNotExist());
+    }
+
+    // UnauthorizedException with a code (SMW-96) → 401 with the code
+    @Test
+    void unauthorizedWithCodeShowsTheCode() throws Exception {
+        mockMvc.perform(get("/api/v1/test/unauthorized-code").header(HttpHeaders.AUTHORIZATION, coupleToken()))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.message").value("Invalid or expired application token"))
+                .andExpect(jsonPath("$.code").value("APPLICATION_TOKEN_INVALID"));
+    }
+
+    // Old constructor → no code key at all
+    @Test
+    void unauthorizedWithoutCodeLeavesTheKeyOut() throws Exception {
+        mockMvc.perform(get("/api/v1/test/unauthorized").header(HttpHeaders.AUTHORIZATION, coupleToken()))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.length()").value(5))
+                .andExpect(jsonPath("$.message").value("Invalid email or password"))
+                .andExpect(jsonPath("$.code").doesNotExist());
     }
 
     // Broken upload → 400.
@@ -379,6 +399,16 @@ class GlobalExceptionHandlerTest {
         @GetMapping("/api/v1/test/forbidden-code")
         String forbiddenWithCode() {
             throw new ForbiddenException("Your application is under review.", "VENDOR_PENDING_REVIEW");
+        }
+
+        @GetMapping("/api/v1/test/unauthorized-code")
+        String unauthorizedWithCode() {
+            throw new UnauthorizedException("Invalid or expired application token", "APPLICATION_TOKEN_INVALID");
+        }
+
+        @GetMapping("/api/v1/test/unauthorized")
+        String unauthorized() {
+            throw new UnauthorizedException("Invalid email or password");
         }
 
         @GetMapping("/api/v1/test/forbidden")

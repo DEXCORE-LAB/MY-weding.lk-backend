@@ -105,8 +105,25 @@ message text (messages may change). The key is left out when there is no code.
 | POST `/api/v1/auth/login`, `/refresh` | 403 | `VENDOR_REGISTRATION_INCOMPLETE` | vendor hasn't verified the email or submitted the application |
 | POST `/api/v1/auth/login`, `/refresh` | 403 | `VENDOR_PENDING_REVIEW` | vendor application under review |
 | POST `/api/v1/auth/login`, `/refresh` | 403 | `VENDOR_REJECTED` | vendor application rejected; register again to re-apply |
+| POST `/api/v1/vendor-applications` | 401 | `APPLICATION_TOKEN_INVALID` | `X-Vendor-Application-Token` missing, wrong, expired or already used, or the account isn't waiting for an application |
+| POST `/api/v1/vendor-applications` | 409 | `VENDOR_APPLICATION_NOT_ALLOWED` | the vendor already has a profile that is pending, approved or suspended |
+| Any upload (incl. POST `/api/v1/vendor-applications`) | 413 | `FILE_TOO_LARGE` | file over the size limit (10 MB per file, 12 MB per request) |
 
 Other errors (e.g. 409 "Email already registered", 403 "Account is disabled") have no `code`.
+Validation errors (400) have no `code` either: use `fieldErrors[].field`.
+
+### Vendor application (POST `/api/v1/vendor-applications`)
+
+Public, no login: the vendor sends the `applicationToken` from `/auth/verify-email` in the
+`X-Vendor-Application-Token` header. The body is `multipart/form-data`:
+
+- `data`: JSON with `businessName`, `phone`, `category` (code from `/categories`), `district`
+  (code, e.g. `COLOMBO`), optional `description` and `socialLink` (https only). Send it as a
+  `Blob` with type `application/json`, not as a plain text field.
+- `proof`: optional PDF, max 10 MB. Leave the part out when no file is chosen.
+- A PDF or a `socialLink` is required. Proof problems come back as `fieldErrors` on `proof`.
+
+Success is `201 {"applicationId": 12, "status": "PENDING"}`.
 
 ## Useful commands
 

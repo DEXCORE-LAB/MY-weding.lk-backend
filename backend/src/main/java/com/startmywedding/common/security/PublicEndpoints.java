@@ -49,6 +49,9 @@ public final class PublicEndpoints {
             // Email verification by code (SMW-89): right after register, nobody is logged in yet,
             // and vendors can't log in before approval. The email in the body says who it's for.
             "/api/v1/auth/verify-email",
-            "/api/v1/auth/resend-verification"
+            "/api/v1/auth/resend-verification",
+            // Vendor application (SMW-96): vendors can't log in before approval,
+            // the one-time token in X-Vendor-Application-Token is the proof
+            "/api/v1/vendor-applications"
     };
 }
