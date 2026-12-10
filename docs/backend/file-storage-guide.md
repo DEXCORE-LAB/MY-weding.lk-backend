@@ -2,6 +2,7 @@
 
 One shared service stores uploaded images for every module (vendor images, gallery, profile photos).
 It lives in `com.startmywedding.common.storage`. Don't write your own upload code.
+Private documents (e.g. vendor proof PDFs) never go through this service: see [private-document-storage.md](private-document-storage.md).
 
 ## The one rule: store the KEY, never the URL
 
