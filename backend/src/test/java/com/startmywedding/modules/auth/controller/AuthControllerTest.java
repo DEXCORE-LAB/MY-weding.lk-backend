@@ -46,6 +46,7 @@ import com.startmywedding.modules.auth.config.AuthConfig;
 import com.startmywedding.modules.auth.dto.response.AccessTokenResponse;
 import com.startmywedding.modules.auth.dto.response.LoginResponse;
 import com.startmywedding.modules.auth.dto.response.VerifyEmailResponse;
+import com.startmywedding.modules.auth.service.AuthErrorCodes;
 import com.startmywedding.modules.auth.service.AuthService;
 import com.startmywedding.modules.auth.service.EmailVerificationService;
 import com.startmywedding.modules.auth.service.PasswordResetService;
@@ -127,23 +128,27 @@ class AuthControllerTest {
     @Test
     void vendorRegisterUnderReviewReturns409WithItsMessage() throws Exception {
         when(authService.register(any(), eq(Role.VENDOR)))
-                .thenThrow(new DuplicateResourceException(AuthService.APPLICATION_UNDER_REVIEW));
+                .thenThrow(new DuplicateResourceException(AuthService.APPLICATION_UNDER_REVIEW,
+                        AuthErrorCodes.VENDOR_APPLICATION_UNDER_REVIEW));
 
         mockMvc.perform(post("/api/v1/auth/register/vendor").contentType(MediaType.APPLICATION_JSON)
                 .content(VALID_REGISTER_BODY))
                 .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.message").value("Your application is already under review."));
+                .andExpect(jsonPath("$.message").value("Your application is already under review."))
+                .andExpect(jsonPath("$.code").value("VENDOR_APPLICATION_UNDER_REVIEW"));
     }
 
     @Test
     void vendorReapplyWithinTheCooldownReturns429WithRetryAfter() throws Exception {
         when(authService.register(any(), eq(Role.VENDOR)))
-                .thenThrow(new TooManyRequestsException("Please wait 42 seconds before requesting a new code.", 42));
+                .thenThrow(new TooManyRequestsException("Please wait 42 seconds before requesting a new code.", 42,
+                        AuthErrorCodes.VENDOR_REAPPLY_COOLDOWN));
 
         mockMvc.perform(post("/api/v1/auth/register/vendor").contentType(MediaType.APPLICATION_JSON)
                 .content(VALID_REGISTER_BODY))
                 .andExpect(status().isTooManyRequests())
-                .andExpect(header().string(HttpHeaders.RETRY_AFTER, "42"));
+                .andExpect(header().string(HttpHeaders.RETRY_AFTER, "42"))
+                .andExpect(jsonPath("$.code").value("VENDOR_REAPPLY_COOLDOWN"));
     }
 
     @Test
@@ -153,7 +158,8 @@ class AuthControllerTest {
         mockMvc.perform(post("/api/v1/auth/register/couple").contentType(MediaType.APPLICATION_JSON)
                 .content(VALID_REGISTER_BODY))
                 .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.message").value("Email already registered"));
+                .andExpect(jsonPath("$.message").value("Email already registered"))
+                .andExpect(jsonPath("$.code").doesNotExist());
     }
 
     @Test
@@ -516,7 +522,8 @@ class AuthControllerTest {
 
     @Test
     void verifyEmailWithWrongCodeReturns400WithMessage() throws Exception {
-        doThrow(new BadRequestException(EmailVerificationService.INVALID_CODE))
+        doThrow(new BadRequestException(EmailVerificationService.INVALID_CODE,
+                AuthErrorCodes.VERIFICATION_CODE_INVALID))
                 .when(authService).verifyEmail("couple@example.com", "111111");
 
         mockMvc.perform(post("/api/v1/auth/verify-email").contentType(MediaType.APPLICATION_JSON)
@@ -525,12 +532,14 @@ class AuthControllerTest {
                         """))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message").value("Invalid or expired code"))
+                .andExpect(jsonPath("$.code").value("VERIFICATION_CODE_INVALID"))
                 .andExpect(jsonPath("$.fieldErrors").doesNotExist());
     }
 
     @Test
     void verifyEmailWhenLockedReturns400TooManyAttempts() throws Exception {
-        doThrow(new BadRequestException(EmailVerificationService.TOO_MANY_ATTEMPTS))
+        doThrow(new BadRequestException(EmailVerificationService.TOO_MANY_ATTEMPTS,
+                AuthErrorCodes.VERIFICATION_CODE_LOCKED))
                 .when(authService).verifyEmail("couple@example.com", "111111");
 
         mockMvc.perform(post("/api/v1/auth/verify-email").contentType(MediaType.APPLICATION_JSON)
@@ -538,7 +547,8 @@ class AuthControllerTest {
                         {"email": "couple@example.com", "code": "111111"}
                         """))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.message").value("Too many attempts. Request a new code."));
+                .andExpect(jsonPath("$.message").value("Too many attempts. Request a new code."))
+                .andExpect(jsonPath("$.code").value("VERIFICATION_CODE_LOCKED"));
     }
 
     @Test
@@ -590,7 +600,8 @@ class AuthControllerTest {
 
     @Test
     void resendWithinTheCooldownReturns429WithRetryAfter() throws Exception {
-        doThrow(new TooManyRequestsException("Please wait 42 seconds before requesting a new code.", 42))
+        doThrow(new TooManyRequestsException("Please wait 42 seconds before requesting a new code.", 42,
+                AuthErrorCodes.RESEND_COOLDOWN))
                 .when(authService).resendVerification("couple@example.com");
 
         mockMvc.perform(post("/api/v1/auth/resend-verification").contentType(MediaType.APPLICATION_JSON)
@@ -602,12 +613,14 @@ class AuthControllerTest {
                 .andExpect(jsonPath("$.status").value(429))
                 .andExpect(jsonPath("$.error").value("Too Many Requests"))
                 .andExpect(jsonPath("$.message").value("Please wait 42 seconds before requesting a new code."))
-                .andExpect(jsonPath("$.path").value("/api/v1/auth/resend-verification"));
+                .andExpect(jsonPath("$.path").value("/api/v1/auth/resend-verification"))
+                .andExpect(jsonPath("$.code").value("RESEND_COOLDOWN"));
     }
 
     @Test
     void frontendOnAnotherOriginCanReadRetryAfter() throws Exception {
-        doThrow(new TooManyRequestsException("Please wait 42 seconds before requesting a new code.", 42))
+        doThrow(new TooManyRequestsException("Please wait 42 seconds before requesting a new code.", 42,
+                AuthErrorCodes.RESEND_COOLDOWN))
                 .when(authService).resendVerification("couple@example.com");
 
         mockMvc.perform(post("/api/v1/auth/resend-verification").contentType(MediaType.APPLICATION_JSON)

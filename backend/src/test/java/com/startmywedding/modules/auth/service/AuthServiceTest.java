@@ -458,7 +458,8 @@ class AuthServiceTest {
 
         assertThatThrownBy(() -> authService.verifyEmail("couple@example.com", "111111"))
                 .isInstanceOf(BadRequestException.class)
-                .hasMessage("Invalid or expired code");
+                .hasMessage("Invalid or expired code")
+                .satisfies(ex -> assertThat(((BadRequestException) ex).getCode()).isEqualTo("VERIFICATION_CODE_INVALID"));
     }
 
     @Test
@@ -468,7 +469,8 @@ class AuthServiceTest {
 
         assertThatThrownBy(() -> authService.verifyEmail("couple@example.com", "111111"))
                 .isInstanceOf(BadRequestException.class)
-                .hasMessage("Too many attempts. Request a new code.");
+                .hasMessage("Too many attempts. Request a new code.")
+                .satisfies(ex -> assertThat(((BadRequestException) ex).getCode()).isEqualTo("VERIFICATION_CODE_LOCKED"));
     }
 
     @Test
@@ -477,7 +479,8 @@ class AuthServiceTest {
 
         assertThatThrownBy(() -> authService.verifyEmail("nobody@example.com", "042913"))
                 .isInstanceOf(BadRequestException.class)
-                .hasMessage(EmailVerificationService.INVALID_CODE);
+                .hasMessage(EmailVerificationService.INVALID_CODE)
+                .satisfies(ex -> assertThat(((BadRequestException) ex).getCode()).isEqualTo("VERIFICATION_CODE_INVALID"));
         verifyNoInteractions(emailVerificationService);
     }
 
@@ -487,7 +490,8 @@ class AuthServiceTest {
 
         assertThatThrownBy(() -> authService.verifyEmail("couple@example.com", "042913"))
                 .isInstanceOf(BadRequestException.class)
-                .hasMessage(EmailVerificationService.INVALID_CODE);
+                .hasMessage(EmailVerificationService.INVALID_CODE)
+                .satisfies(ex -> assertThat(((BadRequestException) ex).getCode()).isEqualTo("VERIFICATION_CODE_INVALID"));
         verifyNoInteractions(emailVerificationService);
     }
 
@@ -538,6 +542,7 @@ class AuthServiceTest {
                 .isInstanceOfSatisfying(TooManyRequestsException.class, ex -> {
                     assertThat(ex.getRetryAfterSeconds()).isEqualTo(42);
                     assertThat(ex).hasMessage("Please wait 42 seconds before requesting a new code.");
+                    assertThat(ex.getCode()).isEqualTo("RESEND_COOLDOWN");
                 });
         verify(emailVerificationService, never()).createCode(anyLong());
         verifyNoInteractions(emailService);
@@ -720,7 +725,8 @@ class AuthServiceTest {
 
         assertThatThrownBy(() -> authService.register(VENDOR_REQUEST, Role.VENDOR))
                 .isInstanceOf(DuplicateResourceException.class)
-                .hasMessage("Email already registered");
+                .hasMessage("Email already registered")
+                .satisfies(ex -> assertThat(((DuplicateResourceException) ex).getCode()).isNull());
         assertNothingChangedOrSent();
     }
 
@@ -731,7 +737,8 @@ class AuthServiceTest {
 
         assertThatThrownBy(() -> authService.register(VENDOR_REQUEST, Role.VENDOR))
                 .isInstanceOf(DuplicateResourceException.class)
-                .hasMessage("Your application is already under review.");
+                .hasMessage("Your application is already under review.")
+                .satisfies(ex -> assertThat(((DuplicateResourceException) ex).getCode()).isEqualTo("VENDOR_APPLICATION_UNDER_REVIEW"));
         assertNothingChangedOrSent();
     }
 
@@ -795,7 +802,8 @@ class AuthServiceTest {
         assertThatThrownBy(() -> authService.register(VENDOR_REQUEST, Role.VENDOR))
                 .isInstanceOf(TooManyRequestsException.class)
                 .hasMessage("Please wait 42 seconds before requesting a new code.")
-                .satisfies(ex -> assertThat(((TooManyRequestsException) ex).getRetryAfterSeconds()).isEqualTo(42));
+                .satisfies(ex -> assertThat(((TooManyRequestsException) ex).getRetryAfterSeconds()).isEqualTo(42))
+                .satisfies(ex -> assertThat(((TooManyRequestsException) ex).getCode()).isEqualTo("VENDOR_REAPPLY_COOLDOWN"));
         assertNothingChangedOrSent();
     }
 

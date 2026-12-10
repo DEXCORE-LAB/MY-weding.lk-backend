@@ -108,7 +108,8 @@ public class AuthService {
     private UserResponse reapplyAsVendor(UserAccount account, RegisterRequest request) {
         VendorAccountStatus status = account.vendorStatus();
         if (status == VendorAccountStatus.PENDING_REVIEW && account.active()) {
-            throw new DuplicateResourceException(APPLICATION_UNDER_REVIEW);
+            throw new DuplicateResourceException(APPLICATION_UNDER_REVIEW,
+                    AuthErrorCodes.VENDOR_APPLICATION_UNDER_REVIEW);
         }
         boolean canReapply = status == VendorAccountStatus.EMAIL_NOT_VERIFIED
                 || status == VendorAccountStatus.APPLICATION_NOT_SUBMITTED
@@ -121,7 +122,8 @@ public class AuthService {
         // Cooldown first, so a 429 changes nothing
         long secondsLeft = emailVerificationService.secondsUntilResendAllowed(account.id());
         if (secondsLeft > 0) {
-            throw new TooManyRequestsException(resendWaitMessage(secondsLeft), secondsLeft);
+            throw new TooManyRequestsException(resendWaitMessage(secondsLeft), secondsLeft,
+                    AuthErrorCodes.VENDOR_REAPPLY_COOLDOWN);
         }
 
         UserResponse user = userService.restartVendorRegistration(account.id(), request.password(),
@@ -268,10 +270,10 @@ public class AuthService {
     public Optional<VerifyEmailResponse> verifyEmail(String email, String code) {
         // Unknown email gets the same answer as a wrong code, so it can't be used to find accounts
         UserAccount user = userService.findAccountByEmail(email)
-                .orElseThrow(() -> new BadRequestException(EmailVerificationService.INVALID_CODE));
+                .orElseThrow(AuthService::invalidCode);
         // Same rule as password reset: a disabled account can't change anything
         if (!user.active()) {
-            throw new BadRequestException(EmailVerificationService.INVALID_CODE);
+            throw invalidCode();
         }
         // Sent twice, or the user already verified: not an error
         if (userService.getById(user.id()).emailVerified()) {
@@ -280,8 +282,9 @@ public class AuthService {
 
         switch (emailVerificationService.verify(user.id(), code)) {
             case VERIFIED -> log.info("Email verified for user {}", user.id());
-            case LOCKED -> throw new BadRequestException(EmailVerificationService.TOO_MANY_ATTEMPTS);
-            case INVALID -> throw new BadRequestException(EmailVerificationService.INVALID_CODE);
+            case LOCKED -> throw new BadRequestException(EmailVerificationService.TOO_MANY_ATTEMPTS,
+                    AuthErrorCodes.VERIFICATION_CODE_LOCKED);
+            case INVALID -> throw invalidCode();
         }
         if (user.role() != Role.VENDOR) {
             return Optional.empty();
@@ -308,9 +311,15 @@ public class AuthService {
         }
         long secondsLeft = emailVerificationService.secondsUntilResendAllowed(user.id());
         if (secondsLeft > 0) {
-            throw new TooManyRequestsException(resendWaitMessage(secondsLeft), secondsLeft);
+            throw new TooManyRequestsException(resendWaitMessage(secondsLeft), secondsLeft,
+                    AuthErrorCodes.RESEND_COOLDOWN);
         }
         sendVerificationEmail(user.id(), user.email(), user.fullName());
+    }
+
+    // Same 400 for unknown email, disabled account and wrong/expired code
+    private static BadRequestException invalidCode() {
+        return new BadRequestException(EmailVerificationService.INVALID_CODE, AuthErrorCodes.VERIFICATION_CODE_INVALID);
     }
 
     // "Please wait 42 seconds before requesting a new code."
