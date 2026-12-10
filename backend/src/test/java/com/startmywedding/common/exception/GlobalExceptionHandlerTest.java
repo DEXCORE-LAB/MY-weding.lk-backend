@@ -97,6 +97,32 @@ class GlobalExceptionHandlerTest {
                 .andExpect(jsonPath("$.error").value("Too Many Requests"))
                 .andExpect(jsonPath("$.message").value("Please wait 42 seconds"))
                 .andExpect(jsonPath("$.path").value("/api/v1/test/too-many"))
+                .andExpect(jsonPath("$.fieldErrors").doesNotExist())
+                .andExpect(jsonPath("$.code").doesNotExist());
+    }
+
+    @Test
+    void tooManyRequestsWithACodeKeepsRetryAfter() throws Exception {
+        mockMvc.perform(get("/api/v1/test/too-many-code").header(HttpHeaders.AUTHORIZATION, coupleToken()))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(header().string(HttpHeaders.RETRY_AFTER, "42"))
+                .andExpect(jsonPath("$.code").value("RESEND_COOLDOWN"));
+    }
+
+    @Test
+    void duplicateWithACodeSendsTheCode() throws Exception {
+        mockMvc.perform(get("/api/v1/test/duplicate-code").header(HttpHeaders.AUTHORIZATION, coupleToken()))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value("Your application is already under review."))
+                .andExpect(jsonPath("$.code").value("VENDOR_APPLICATION_UNDER_REVIEW"));
+    }
+
+    @Test
+    void badRequestWithACodeSendsTheCode() throws Exception {
+        mockMvc.perform(get("/api/v1/test/bad-request-code").header(HttpHeaders.AUTHORIZATION, coupleToken()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Invalid or expired code"))
+                .andExpect(jsonPath("$.code").value("VERIFICATION_CODE_INVALID"))
                 .andExpect(jsonPath("$.fieldErrors").doesNotExist());
     }
 
@@ -322,6 +348,22 @@ class GlobalExceptionHandlerTest {
         @GetMapping("/api/v1/test/too-many")
         String tooMany() {
             throw new TooManyRequestsException("Please wait 42 seconds", 42);
+        }
+
+        @GetMapping("/api/v1/test/too-many-code")
+        String tooManyWithCode() {
+            throw new TooManyRequestsException("Please wait 42 seconds", 42, "RESEND_COOLDOWN");
+        }
+
+        @GetMapping("/api/v1/test/duplicate-code")
+        String duplicateWithCode() {
+            throw new DuplicateResourceException("Your application is already under review.",
+                    "VENDOR_APPLICATION_UNDER_REVIEW");
+        }
+
+        @GetMapping("/api/v1/test/bad-request-code")
+        String badRequestWithCode() {
+            throw new BadRequestException("Invalid or expired code", "VERIFICATION_CODE_INVALID");
         }
 
         @GetMapping("/api/v1/test/duplicate")
