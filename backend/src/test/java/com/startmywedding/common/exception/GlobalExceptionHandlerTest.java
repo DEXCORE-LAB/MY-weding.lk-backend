@@ -262,6 +262,18 @@ class GlobalExceptionHandlerTest {
                 .andExpect(jsonPath("$.fieldErrors").doesNotExist());
     }
 
+    // Our own size check (SMW-91) → same 413, its message stays hidden
+    @Test
+    void fileTooLargeExceptionReturns413() throws Exception {
+        mockMvc.perform(get("/api/v1/test/file-too-large").header(HttpHeaders.AUTHORIZATION, coupleToken()))
+                .andExpect(status().isContentTooLarge())
+                .andExpect(jsonPath("$.status").value(413))
+                .andExpect(jsonPath("$.error").value("Content Too Large"))
+                .andExpect(jsonPath("$.message").value("File is too large"))
+                .andExpect(jsonPath("$.code").value("FILE_TOO_LARGE"))
+                .andExpect(jsonPath("$.fieldErrors").doesNotExist());
+    }
+
     // UnauthorizedException with a code (SMW-96) → 401 with the code
     @Test
     void unauthorizedWithCodeShowsTheCode() throws Exception {
@@ -444,6 +456,11 @@ class GlobalExceptionHandlerTest {
         @GetMapping("/api/v1/test/too-large")
         String tooLarge() {
             throw new MaxUploadSizeExceededException(5 * 1024 * 1024);
+        }
+
+        @GetMapping("/api/v1/test/file-too-large")
+        String fileTooLarge() {
+            throw new FileTooLargeException("Proof is over 10MB");
         }
 
         @GetMapping("/api/v1/test/bad-multipart")
