@@ -10,6 +10,9 @@ target/
 # Dev uploads
 uploads/
 
+# Private documents (SMW-91), never commit
+private-documents/
+
 # Manual checks (real S3), never commit
 backend/src/test/java/com/startmywedding/manual/
 
