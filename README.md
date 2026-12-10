@@ -122,6 +122,9 @@ Public, no login: the vendor sends the `applicationToken` from `/auth/verify-ema
   `Blob` with type `application/json`, not as a plain text field.
 - `proof`: optional PDF, max 10 MB. Leave the part out when no file is chosen.
 - A PDF or a `socialLink` is required. Proof problems come back as `fieldErrors` on `proof`.
+<!-- TODO(SMW-91): remove the next line when PDF upload is connected -->
+- Until private document storage (SMW-91) is connected, a PDF gives 400 on `proof`
+  ("Document upload isn't available yet – please add a social media link."). Send a social link instead.
 
 Success is `201 {"applicationId": 12, "status": "PENDING"}`.
 
