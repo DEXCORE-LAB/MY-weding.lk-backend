@@ -1,16 +1,19 @@
 package com.startmywedding.modules.vendor.repository;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.Optional;
 
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import com.startmywedding.modules.vendor.entity.District;
 import com.startmywedding.modules.vendor.entity.Vendor;
+import com.startmywedding.modules.vendor.entity.VendorCategory;
 
 /**
  * Only the vendor module uses this.
@@ -60,4 +63,14 @@ public interface VendorRepository extends JpaRepository<Vendor, Long> {
     Optional<Vendor> findApprovedById(@Param("id") Long id);
 
     Optional<Vendor> findByUserId(Long userId);
+
+    // SMW-96 re-apply: category_id is updatable=false, so it only changes here and only while REJECTED.
+    // Flushes before and clears after, so reload the vendor afterwards. Returns 0 if not REJECTED.
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("""
+            update Vendor v set v.category = :category, v.updatedAt = :now
+            where v.id = :id and v.status = com.startmywedding.modules.vendor.entity.VendorStatus.REJECTED
+            """)
+    int changeCategoryIfRejected(@Param("id") Long id, @Param("category") VendorCategory category,
+                                 @Param("now") Instant now);
 }

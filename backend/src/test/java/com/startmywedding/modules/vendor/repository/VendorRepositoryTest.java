@@ -266,6 +266,33 @@ class VendorRepositoryTest {
                 .isZero();
     }
 
+    @Test
+    void categoryChangesWhileRejected() {
+        VendorCategory hall = saveCategory("TEST_HALL", 1);
+        VendorCategory photo = saveCategory("TEST_PHOTO", 2);
+        Vendor vendor = saveVendor(hall, District.COLOMBO, VendorStatus.REJECTED);
+        Instant later = Instant.now().plus(1, ChronoUnit.HOURS).truncatedTo(ChronoUnit.MICROS);
+
+        assertThat(vendorRepository.changeCategoryIfRejected(vendor.getId(), photo, later)).isEqualTo(1);
+
+        // The query cleared the persistence context, so this reads the database
+        Vendor reloaded = vendorRepository.findById(vendor.getId()).orElseThrow();
+        assertThat(reloaded.getCategory().getCode()).isEqualTo("TEST_PHOTO");
+        assertThat(reloaded.getUpdatedAt()).isEqualTo(later);
+    }
+
+    @Test
+    void categoryDoesNotChangeWhenNotRejected() {
+        VendorCategory hall = saveCategory("TEST_HALL", 1);
+        VendorCategory photo = saveCategory("TEST_PHOTO", 2);
+        Vendor vendor = saveVendor(hall, District.COLOMBO, VendorStatus.APPROVED);
+
+        assertThat(vendorRepository.changeCategoryIfRejected(vendor.getId(), photo, Instant.now())).isZero();
+
+        Vendor reloaded = vendorRepository.findById(vendor.getId()).orElseThrow();
+        assertThat(reloaded.getCategory().getCode()).isEqualTo("TEST_HALL");
+    }
+
     // Plain SQL insert, so the test doesn't use the user module's entity or repository.
     private Long insertUser(String role) {
         entityManager.createNativeQuery("""
