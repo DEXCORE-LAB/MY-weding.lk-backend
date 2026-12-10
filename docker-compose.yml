@@ -59,6 +59,7 @@ services:
       SPRING_DATASOURCE_USERNAME: smw
       SPRING_DATASOURCE_PASSWORD: ${MYSQL_PASSWORD}
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      EMAIL_VERIFICATION_CODE_SECRET: ${EMAIL_VERIFICATION_CODE_SECRET:?Set EMAIL_VERIFICATION_CODE_SECRET in .env}
       # Service name, localhost would be the container itself
       MAIL_HOST: mailpit
       MAIL_PORT: 1025

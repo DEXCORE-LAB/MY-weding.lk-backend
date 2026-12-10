@@ -3,6 +3,7 @@ package com.startmywedding.modules.user.dto.response;
 import java.time.Instant;
 
 import com.startmywedding.common.security.Role;
+import com.startmywedding.modules.user.entity.VendorAccountStatus;
 
 /**
  * Public view of a user. Never contains the password hash.
@@ -15,5 +16,7 @@ public record UserResponse(
         String phone,
         String status,
         boolean emailVerified,
-        Instant createdAt) {
+        Instant createdAt,
+        // SMW-90: null for couples and admins
+        VendorAccountStatus vendorStatus) {
 }

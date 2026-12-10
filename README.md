@@ -38,6 +38,20 @@ openssl rand -base64 64 | tr -d '\n'
 $b = New-Object byte[] 64; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b)
 ```
 
+`EMAIL_VERIFICATION_CODE_SECRET` is the key for hashing the 6-digit email verification
+codes. It is required: the app and `docker compose up` stop without it. Use your own value,
+never the JWT secret. Paste the output into `.env` as one line, no quotes:
+
+```bash
+# Git Bash
+openssl rand -base64 32
+```
+
+```powershell
+# PowerShell
+$b = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b)
+```
+
 ## Run everything in Docker
 
 From the repo root:
@@ -74,6 +88,25 @@ http://localhost:5173 in dev. Set it in `.env` only if your frontend runs elsewh
 - Mailpit inbox (dev emails): http://localhost:8025
 - Swagger UI (dev profile only): http://localhost:8080/swagger-ui.html
 - OpenAPI JSON (dev profile only): http://localhost:8080/v3/api-docs
+
+## API error codes
+
+Errors use one JSON shape: `{timestamp, status, error, message, path, fieldErrors?, code?}`.
+Some errors carry a machine-readable `code`. The frontend should react on `code`, never on the
+message text (messages may change). The key is left out when there is no code.
+
+| Endpoint | Status | `code` | When |
+|---|---|---|---|
+| POST `/api/v1/auth/verify-email` | 400 | `VERIFICATION_CODE_INVALID` | wrong, expired or missing code, or unknown/disabled email (one code on purpose) |
+| POST `/api/v1/auth/verify-email` | 400 | `VERIFICATION_CODE_LOCKED` | too many attempts; request a new code |
+| POST `/api/v1/auth/resend-verification` | 429 | `RESEND_COOLDOWN` | a code was sent less than 60s ago; wait `Retry-After` seconds |
+| POST `/api/v1/auth/register/vendor` | 429 | `VENDOR_REAPPLY_COOLDOWN` | re-apply within 60s of the last code; wait `Retry-After` seconds |
+| POST `/api/v1/auth/register/vendor` | 409 | `VENDOR_APPLICATION_UNDER_REVIEW` | the application is waiting for an admin |
+| POST `/api/v1/auth/login`, `/refresh` | 403 | `VENDOR_REGISTRATION_INCOMPLETE` | vendor hasn't verified the email or submitted the application |
+| POST `/api/v1/auth/login`, `/refresh` | 403 | `VENDOR_PENDING_REVIEW` | vendor application under review |
+| POST `/api/v1/auth/login`, `/refresh` | 403 | `VENDOR_REJECTED` | vendor application rejected; register again to re-apply |
+
+Other errors (e.g. 409 "Email already registered", 403 "Account is disabled") have no `code`.
 
 ## Useful commands
 

@@ -15,8 +15,6 @@ import org.thymeleaf.templatemode.TemplateMode;
 // Renders templates/email/verify-email.html like Spring Boot does. No SMTP.
 class VerifyEmailTemplateTest {
 
-    private static final String LINK = "http://localhost:5173/verify-email?token=abc_-XYZ";
-
     private SpringTemplateEngine engine;
 
     @BeforeEach
@@ -34,21 +32,31 @@ class VerifyEmailTemplateTest {
     }
 
     @Test
-    void showsNameLinkAndExpiryInsideTheSharedLayout() {
-        String html = render("Nimal Perera", LINK);
+    void showsNameCodeAndExpiryInsideTheSharedLayout() {
+        String html = render("Nimal Perera", "907135");
 
-        assertThat(html).contains("Nimal Perera", "<span>24</span> hours");
-        // Button and the copy-paste text both carry the real link
-        assertThat(html).contains("href=\"" + LINK + "\"", ">" + LINK + "<");
-        // The sample link from the template file is replaced everywhere
-        assertThat(html).doesNotContain("token=example");
+        assertThat(html).contains("Nimal Perera", ">907135<", "<span>10</span> minutes");
+        // The sample code from the template file is replaced
+        assertThat(html).doesNotContain("042913");
         assertThat(html).contains("Start My Wedding", "&copy;");
         assertThat(html).doesNotContain("th:utext", "Model: fullName");
     }
 
     @Test
+    void keepsLeadingZeros() {
+        assertThat(render("Nimal Perera", "000123")).contains(">000123<");
+    }
+
+    @Test
+    void hasNoLinkAtAll() {
+        String html = render("Nimal Perera", "907135");
+
+        assertThat(html).doesNotContain("<a ", "href", "token=", "verify-email?");
+    }
+
+    @Test
     void escapesTheName() {
-        String html = render("<script>alert('x')</script>", LINK);
+        String html = render("<script>alert('x')</script>", "907135");
 
         assertThat(html).doesNotContain("<script>");
         assertThat(html).contains("&lt;script&gt;alert(&#39;x&#39;)&lt;/script&gt;");
@@ -56,12 +64,12 @@ class VerifyEmailTemplateTest {
 
     @Test
     void keepsSinhalaNames() {
-        assertThat(render("නිමල්", LINK)).contains("නිමල්");
+        assertThat(render("නිමල්", "907135")).contains("නිමල්");
     }
 
-    private String render(String fullName, String link) {
+    private String render(String fullName, String code) {
         Context context = new Context();
-        context.setVariables(Map.of("fullName", fullName, "verifyLink", link, "expiresInHours", 24L));
+        context.setVariables(Map.of("fullName", fullName, "code", code, "expiresInMinutes", 10L));
         return engine.process("email/" + AuthService.VERIFY_EMAIL_TEMPLATE, context);
     }
 }

@@ -12,14 +12,27 @@ import com.startmywedding.modules.auth.entity.EmailVerificationToken;
 
 public interface EmailVerificationTokenRepository extends JpaRepository<EmailVerificationToken, Long> {
 
-    Optional<EmailVerificationToken> findByTokenHash(String tokenHash);
+    // The user's open code (not used or replaced). There is at most one.
+    Optional<EmailVerificationToken> findFirstByUserIdAndUsedAtIsNullOrderByIdDesc(Long userId);
 
-    // Single use: only succeeds (returns 1) if nobody used the link first, even with two clicks at once.
+    // The user's newest code, used or not: its created_at drives the resend cooldown.
+    Optional<EmailVerificationToken> findFirstByUserIdOrderByIdDesc(Long userId);
+
+    // Counts one try in a single update, so parallel guesses can't get past the max.
+    // Returns 0 if the code is already used or locked.
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            update EmailVerificationToken t set t.attempts = t.attempts + 1, t.updatedAt = :now
+            where t.id = :id and t.usedAt is null and t.attempts < :maxAttempts
+            """)
+    int recordAttempt(@Param("id") Long id, @Param("maxAttempts") int maxAttempts, @Param("now") Instant now);
+
+    // Single use: only succeeds (returns 1) if nobody used the code first, even with two tries at once.
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("update EmailVerificationToken t set t.usedAt = :now, t.updatedAt = :now where t.id = :id and t.usedAt is null")
     int markUsed(@Param("id") Long id, @Param("now") Instant now);
 
-    // Closes the user's other open links: on resend and after a successful verification.
+    // Closes the user's other open codes: on resend and after a successful verification.
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("update EmailVerificationToken t set t.usedAt = :now, t.updatedAt = :now where t.userId = :userId and t.usedAt is null")
     int markAllUnusedAsUsed(@Param("userId") Long userId, @Param("now") Instant now);

@@ -19,6 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.startmywedding.common.security.Role;
 import com.startmywedding.modules.user.service.UserService;
+import com.startmywedding.modules.user.service.VendorAccountService;
 import com.startmywedding.modules.vendor.entity.CategoryAttribute;
 import com.startmywedding.modules.vendor.entity.District;
 import com.startmywedding.modules.vendor.entity.PackageAttributeValue;
@@ -48,6 +49,7 @@ public class DevVendorSeeder implements ApplicationRunner {
     private static final int MIN_PASSWORD_LENGTH = 8;
 
     private final UserService userService;
+    private final VendorAccountService vendorAccountService;
     private final VendorCategoryRepository categoryRepository;
     private final CategoryAttributeRepository attributeRepository;
     private final VendorRepository vendorRepository;
@@ -56,6 +58,7 @@ public class DevVendorSeeder implements ApplicationRunner {
     private final String password;
 
     public DevVendorSeeder(UserService userService,
+            VendorAccountService vendorAccountService,
             VendorCategoryRepository categoryRepository,
             CategoryAttributeRepository attributeRepository,
             VendorRepository vendorRepository,
@@ -63,6 +66,7 @@ public class DevVendorSeeder implements ApplicationRunner {
             PackageAttributeValueRepository valueRepository,
             @Value("${app.demo.vendor-password:}") String password) {
         this.userService = userService;
+        this.vendorAccountService = vendorAccountService;
         this.categoryRepository = categoryRepository;
         this.attributeRepository = attributeRepository;
         this.vendorRepository = vendorRepository;
@@ -144,6 +148,11 @@ public class DevVendorSeeder implements ApplicationRunner {
         Long userId = userService.createUser(email, password, String.format("Demo Vendor %02d", number), null,
                 Role.VENDOR).id();
         userService.markEmailVerified(userId);
+        // Same account steps as a real vendor (SMW-90): submitted, then approved if the demo row is
+        vendorAccountService.submitApplication(userId);
+        if (status == VendorStatus.APPROVED) {
+            vendorAccountService.approve(userId);
+        }
 
         VendorCategory category = categories.get(demo.category());
         if (category == null) {

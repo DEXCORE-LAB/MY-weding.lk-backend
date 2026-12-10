@@ -15,18 +15,21 @@ import org.springframework.web.util.UriComponentsBuilder;
 
 import com.startmywedding.common.email.EmailService;
 import com.startmywedding.common.exception.BadRequestException;
+import com.startmywedding.common.exception.DuplicateResourceException;
 import com.startmywedding.common.exception.ForbiddenException;
+import com.startmywedding.common.exception.TooManyRequestsException;
 import com.startmywedding.common.exception.UnauthorizedException;
 import com.startmywedding.common.security.JwtService;
 import com.startmywedding.common.security.Role;
-import com.startmywedding.common.security.SecurityErrorHandler;
 import com.startmywedding.modules.auth.config.AuthProperties;
 import com.startmywedding.modules.auth.dto.request.LoginRequest;
 import com.startmywedding.modules.auth.dto.request.RegisterRequest;
 import com.startmywedding.modules.auth.dto.response.AccessTokenResponse;
 import com.startmywedding.modules.auth.dto.response.LoginResponse;
+import com.startmywedding.modules.auth.dto.response.VerifyEmailResponse;
 import com.startmywedding.modules.user.dto.UserAccount;
 import com.startmywedding.modules.user.dto.response.UserResponse;
+import com.startmywedding.modules.user.entity.VendorAccountStatus;
 import com.startmywedding.modules.user.service.UserService;
 
 @Service
@@ -35,10 +38,11 @@ public class AuthService {
     // Same message for unknown email and wrong password, so nobody can test which emails exist.
     public static final String INVALID_CREDENTIALS = "Invalid email or password";
     public static final String ACCOUNT_DISABLED = "Account is disabled";
+    public static final String APPLICATION_UNDER_REVIEW = "Your application is already under review.";
 
     static final String RESET_EMAIL_SUBJECT = "Reset your Start My Wedding password";
     static final String RESET_EMAIL_TEMPLATE = "password-reset";
-    static final String VERIFY_EMAIL_SUBJECT = "Verify your email for Start My Wedding";
+    static final String VERIFY_EMAIL_SUBJECT = "Your Start My Wedding verification code";
     static final String VERIFY_EMAIL_TEMPLATE = "verify-email";
 
     private static final Logger log = LoggerFactory.getLogger(AuthService.class);
@@ -48,6 +52,7 @@ public class AuthService {
     private final RefreshTokenService refreshTokenService;
     private final PasswordResetService passwordResetService;
     private final EmailVerificationService emailVerificationService;
+    private final VendorApplicationTokenService vendorApplicationTokenService;
     private final EmailService emailService;
     private final JwtService jwtService;
     private final PasswordEncoder passwordEncoder;
@@ -59,6 +64,7 @@ public class AuthService {
 
     public AuthService(UserService userService, RefreshTokenService refreshTokenService,
             PasswordResetService passwordResetService, EmailVerificationService emailVerificationService,
+            VendorApplicationTokenService vendorApplicationTokenService,
             EmailService emailService, JwtService jwtService,
             PasswordEncoder passwordEncoder, AuthProperties properties,
             @Value("${app.frontend-url}") String frontendUrl) {
@@ -66,6 +72,7 @@ public class AuthService {
         this.refreshTokenService = refreshTokenService;
         this.passwordResetService = passwordResetService;
         this.emailVerificationService = emailVerificationService;
+        this.vendorApplicationTokenService = vendorApplicationTokenService;
         this.emailService = emailService;
         this.jwtService = jwtService;
         this.passwordEncoder = passwordEncoder;
@@ -75,15 +82,56 @@ public class AuthService {
     }
 
     /**
-     * No @Transactional: createUser has committed the user before the verification email is made.
+     * No @Transactional: createUser has committed the user before the verification code is made.
+     * A vendor email that isn't approved or under review can register again (re-apply, SMW-90).
+     * Never logs anyone in.
      */
     public UserResponse register(RegisterRequest request, Role role) {
         // Admins are never created through registration.
         if (role == Role.ADMIN) {
             throw new IllegalArgumentException("Admins can't register");
         }
+        if (role == Role.VENDOR) {
+            Optional<UserAccount> existing = userService.findAccountByEmail(request.email());
+            if (existing.isPresent()) {
+                return reapplyAsVendor(existing.get(), request);
+            }
+        }
+        // Couples: any existing email -> 409 from createUser
         UserResponse user = userService.createUser(request.email(), request.password(), request.fullName(),
                 request.phone(), role);
+        sendVerificationEmail(user.id(), user.email(), user.fullName());
+        return user;
+    }
+
+    // Same email registers as a vendor again: new password/name, new code, back to EMAIL_NOT_VERIFIED
+    private UserResponse reapplyAsVendor(UserAccount account, RegisterRequest request) {
+        VendorAccountStatus status = account.vendorStatus();
+        if (status == VendorAccountStatus.PENDING_REVIEW && account.active()) {
+            throw new DuplicateResourceException(APPLICATION_UNDER_REVIEW,
+                    AuthErrorCodes.VENDOR_APPLICATION_UNDER_REVIEW);
+        }
+        boolean canReapply = status == VendorAccountStatus.EMAIL_NOT_VERIFIED
+                || status == VendorAccountStatus.APPLICATION_NOT_SUBMITTED
+                || status == VendorAccountStatus.REJECTED;
+        // Couples, admins, approved or disabled accounts (and a vendor with no status)
+        if (account.role() != Role.VENDOR || !account.active() || !canReapply) {
+            throw new DuplicateResourceException(UserService.EMAIL_ALREADY_REGISTERED);
+        }
+
+        // Cooldown first, so a 429 changes nothing
+        long secondsLeft = emailVerificationService.secondsUntilResendAllowed(account.id());
+        if (secondsLeft > 0) {
+            throw new TooManyRequestsException(resendWaitMessage(secondsLeft), secondsLeft,
+                    AuthErrorCodes.VENDOR_REAPPLY_COOLDOWN);
+        }
+
+        UserResponse user = userService.restartVendorRegistration(account.id(), request.password(),
+                request.fullName(), request.phone());
+        // There shouldn't be any sessions or open tokens, but a re-apply must never leave one behind
+        refreshTokenService.revokeAllForUser(user.id());
+        vendorApplicationTokenService.closeAll(user.id());
+        log.info("Vendor user {} registered again (was {})", user.id(), status);
         sendVerificationEmail(user.id(), user.email(), user.fullName());
         return user;
     }
@@ -107,6 +155,12 @@ public class AuthService {
         if (!user.active()) {
             throw new ForbiddenException(ACCOUNT_DISABLED);
         }
+        // Vendors log in only once approved (SMW-90); nothing is issued before this point
+        Optional<VendorLoginBlock> block = vendorLoginBlock(user);
+        if (block.isPresent()) {
+            log.info("Login refused for vendor user {}: {}", user.id(), block.get());
+            throw block.get().toException();
+        }
 
         String accessToken = jwtService.generateAccessToken(user.id(), user.email(), user.role());
         String refreshToken = refreshTokenService.create(user.id());
@@ -125,6 +179,13 @@ public class AuthService {
         if (!user.active()) {
             refreshTokenService.revokeAllForUser(userId);
             throw new ForbiddenException(ACCOUNT_DISABLED);
+        }
+        // A session can't outlive a rejection: same rule as login, and every refresh token goes
+        Optional<VendorLoginBlock> block = vendorLoginBlock(user);
+        if (block.isPresent()) {
+            refreshTokenService.revokeAllForUser(userId);
+            log.info("Refresh refused for vendor user {}: {}", userId, block.get());
+            throw block.get().toException();
         }
 
         String accessToken = jwtService.generateAccessToken(user.id(), user.email(), user.role());
@@ -182,58 +243,88 @@ public class AuthService {
         log.info("Password reset for user {}; all sessions revoked", userId);
     }
 
-    // Never fails the caller: the account exists either way, and the user can ask for a new link
+    // Never fails the caller: the account exists either way, and the user can ask for a new code.
+    // Logs only the user id, never the code.
     private void sendVerificationEmail(Long userId, String email, String fullName) {
         try {
-            String rawToken = emailVerificationService.createToken(userId);
+            String code = emailVerificationService.createCode(userId);
             emailService.send(email, VERIFY_EMAIL_SUBJECT, VERIFY_EMAIL_TEMPLATE, Map.of(
                     "fullName", fullName,
-                    "verifyLink", frontendLink("/verify-email", rawToken),
-                    "expiresInHours", properties.emailVerificationTokenExpiration().toHours()));
-            log.info("Verification email requested for user {}", userId);
+                    "code", code,
+                    "expiresInMinutes", properties.emailVerificationCodeExpiration().toMinutes()));
+            log.info("Verification code emailed for user {}", userId);
         } catch (RuntimeException ex) {
             log.warn("Verification email for user {} failed: {}", userId, ex.getClass().getSimpleName());
         }
     }
 
     /**
-     * Verifies the email of the link's owner. Already verified → nothing to do (the caller answers 204).
-     * Unknown, used or expired links and disabled accounts → 400.
+     * Checks the 6-digit code for this email. Already verified → nothing to do (the caller answers 204).
+     * Unknown email, disabled account, wrong/expired/missing code → 400 INVALID_CODE; locked → 400 TOO_MANY_ATTEMPTS.
+     * NOT @Transactional on purpose: verify() commits the counted try first, and only then do we
+     * throw the 400. Inside one transaction the 400 would roll the count back
+     * (see EmailVerificationServiceDbTest and verifyEmailIsNotTransactional).
+     * A vendor whose code was right gets the one-time application token (SMW-90); everyone else
+     * gets empty (204). Already verified → empty too: no code was checked, so no token.
      */
-    @Transactional
-    public void verifyEmail(String rawToken) {
-        Long userId = emailVerificationService.findUserId(rawToken)
-                .orElseThrow(() -> new BadRequestException(EmailVerificationService.INVALID_VERIFICATION_LINK));
-
+    public Optional<VerifyEmailResponse> verifyEmail(String email, String code) {
+        // Unknown email gets the same answer as a wrong code, so it can't be used to find accounts
+        UserAccount user = userService.findAccountByEmail(email)
+                .orElseThrow(AuthService::invalidCode);
         // Same rule as password reset: a disabled account can't change anything
-        boolean active = userService.findAccountById(userId).map(UserAccount::active).orElse(false);
-        if (!active) {
-            throw new BadRequestException(EmailVerificationService.INVALID_VERIFICATION_LINK);
+        if (!user.active()) {
+            throw invalidCode();
         }
-        // Clicked twice, or opened an old link after verifying: not an error
-        if (userService.getById(userId).emailVerified()) {
-            return;
+        // Sent twice, or the user already verified: not an error
+        if (userService.getById(user.id()).emailVerified()) {
+            return Optional.empty();
         }
 
-        emailVerificationService.consume(rawToken);
-        userService.markEmailVerified(userId);
-        log.info("Email verified for user {}", userId);
+        switch (emailVerificationService.verify(user.id(), code)) {
+            case VERIFIED -> log.info("Email verified for user {}", user.id());
+            case LOCKED -> throw new BadRequestException(EmailVerificationService.TOO_MANY_ATTEMPTS,
+                    AuthErrorCodes.VERIFICATION_CODE_LOCKED);
+            case INVALID -> throw invalidCode();
+        }
+        if (user.role() != Role.VENDOR) {
+            return Optional.empty();
+        }
+        // Own transaction, after the verify committed. If this fails, re-registering gives a new code.
+        String applicationToken = vendorApplicationTokenService.createToken(user.id());
+        log.info("Application token issued for vendor user {}", user.id());
+        return Optional.of(new VerifyEmailResponse(applicationToken, vendorApplicationTokenService.expiresInSeconds()));
     }
 
     /**
-     * Logged-in user asks for a new link. Already verified → no email. Older links stop working.
+     * Public: emails a new code (older ones stop working). Nobody is logged in yet at this point.
+     * Unknown email, disabled account or already verified → nothing happens (the caller answers 204).
+     * Within the cooldown → 429 with the seconds left.
      */
-    public void resendVerification(Long userId) {
-        UserAccount user = userService.findAccountById(userId)
-                .orElseThrow(() -> new UnauthorizedException(SecurityErrorHandler.AUTHENTICATION_REQUIRED_MESSAGE));
-        // Their access token may still work for a few minutes after being disabled
-        if (!user.active()) {
-            throw new ForbiddenException(ACCOUNT_DISABLED);
-        }
-        if (userService.getById(userId).emailVerified()) {
+    public void resendVerification(String email) {
+        Optional<UserAccount> account = userService.findAccountByEmail(email);
+        if (account.isEmpty() || !account.get().active()) {
             return;
         }
+        UserAccount user = account.get();
+        if (userService.getById(user.id()).emailVerified()) {
+            return;
+        }
+        long secondsLeft = emailVerificationService.secondsUntilResendAllowed(user.id());
+        if (secondsLeft > 0) {
+            throw new TooManyRequestsException(resendWaitMessage(secondsLeft), secondsLeft,
+                    AuthErrorCodes.RESEND_COOLDOWN);
+        }
         sendVerificationEmail(user.id(), user.email(), user.fullName());
+    }
+
+    // Same 400 for unknown email, disabled account and wrong/expired code
+    private static BadRequestException invalidCode() {
+        return new BadRequestException(EmailVerificationService.INVALID_CODE, AuthErrorCodes.VERIFICATION_CODE_INVALID);
+    }
+
+    // "Please wait 42 seconds before requesting a new code."
+    static String resendWaitMessage(long seconds) {
+        return "Please wait " + seconds + (seconds == 1 ? " second" : " seconds") + " before requesting a new code.";
     }
 
     // e.g. http://localhost:5173/reset-password?token=abc
@@ -241,6 +332,7 @@ public class AuthService {
         return frontendLink("/reset-password", rawToken);
     }
 
+    // Base for links in emails (password reset); email verification uses a code, no link
     private String frontendLink(String path, String rawToken) {
         return UriComponentsBuilder.fromUriString(frontendUrl)
                 .path(path)
@@ -248,6 +340,14 @@ public class AuthService {
                 .encode()
                 .build()
                 .toUriString();
+    }
+
+    // Couples and admins are never blocked here
+    private static Optional<VendorLoginBlock> vendorLoginBlock(UserAccount user) {
+        if (user.role() != Role.VENDOR) {
+            return Optional.empty();
+        }
+        return VendorLoginBlock.forStatus(user.vendorStatus());
     }
 
     private long expiresInSeconds() {

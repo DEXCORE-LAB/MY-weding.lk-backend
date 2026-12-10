@@ -10,6 +10,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -19,16 +20,23 @@ import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
+import org.slf4j.LoggerFactory;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.transaction.annotation.Transactional;
 
 import com.startmywedding.common.email.EmailService;
 import com.startmywedding.common.exception.BadRequestException;
 import com.startmywedding.common.exception.DuplicateResourceException;
 import com.startmywedding.common.exception.ForbiddenException;
+import com.startmywedding.common.exception.TooManyRequestsException;
 import com.startmywedding.common.exception.UnauthorizedException;
 import com.startmywedding.common.security.AuthenticatedUser;
 import com.startmywedding.common.security.JwtProperties;
@@ -37,8 +45,11 @@ import com.startmywedding.common.security.Role;
 import com.startmywedding.modules.auth.config.AuthProperties;
 import com.startmywedding.modules.auth.dto.request.LoginRequest;
 import com.startmywedding.modules.auth.dto.request.RegisterRequest;
+import com.startmywedding.modules.auth.dto.response.VerifyEmailResponse;
+import com.startmywedding.modules.auth.service.EmailVerificationService.VerifyResult;
 import com.startmywedding.modules.user.dto.UserAccount;
 import com.startmywedding.modules.user.dto.response.UserResponse;
+import com.startmywedding.modules.user.entity.VendorAccountStatus;
 import com.startmywedding.modules.user.service.UserService;
 
 /**
@@ -55,11 +66,14 @@ class AuthServiceTest {
     private final RefreshTokenService refreshTokenService = mock(RefreshTokenService.class);
     private final PasswordResetService passwordResetService = mock(PasswordResetService.class);
     private final EmailVerificationService emailVerificationService = mock(EmailVerificationService.class);
+    private final VendorApplicationTokenService vendorApplicationTokenService = mock(VendorApplicationTokenService.class);
     private final EmailService emailService = mock(EmailService.class);
     private final AuthProperties authProperties = new AuthProperties(Duration.ofDays(7), false, Duration.ofMinutes(30),
-            Duration.ofHours(24));
+            Duration.ofMinutes(10), 5, Duration.ofSeconds(60), "dGVzdC1vbmx5LWVtYWlsLWNvZGUtc2VjcmV0LW5ldmVyLXVzZS1pbi1yZWFsLWFwcHMtMDEyMw==",
+            Duration.ofMinutes(60));
     private final AuthService authService = new AuthService(userService, refreshTokenService, passwordResetService,
-            emailVerificationService, emailService, jwtService, passwordEncoder, authProperties, "http://localhost:5173");
+            emailVerificationService, vendorApplicationTokenService, emailService, jwtService, passwordEncoder,
+            authProperties, "http://localhost:5173");
 
     private final String passwordHash = passwordEncoder.encode("Password1");
 
@@ -146,6 +160,116 @@ class AuthServiceTest {
         verify(refreshTokenService, never()).create(anyLong());
     }
 
+    // ---- vendors: login and refresh only once approved (SMW-90) ----
+
+    @Test
+    void approvedVendorLogsIn() {
+        when(userService.findAccountByEmail("vendor@example.com"))
+                .thenReturn(Optional.of(vendorAccount(true, VendorAccountStatus.APPROVED)));
+        when(refreshTokenService.create(2L)).thenReturn("raw-refresh-token");
+
+        AuthService.LoginResult result = authService.login(new LoginRequest("vendor@example.com", "Password1"));
+
+        assertThat(result.body().user().role()).isEqualTo(Role.VENDOR);
+        assertThat(result.refreshToken()).isEqualTo("raw-refresh-token");
+    }
+
+    @Test
+    void vendorNotApprovedGets403WithTheRightCodeAndNoTokens() {
+        assertVendorLoginBlocked(VendorAccountStatus.EMAIL_NOT_VERIFIED, "VENDOR_REGISTRATION_INCOMPLETE",
+                "Your vendor registration isn't finished. Register again with this email to continue.");
+        assertVendorLoginBlocked(VendorAccountStatus.APPLICATION_NOT_SUBMITTED, "VENDOR_REGISTRATION_INCOMPLETE",
+                "Your vendor registration isn't finished. Register again with this email to continue.");
+        assertVendorLoginBlocked(VendorAccountStatus.PENDING_REVIEW, "VENDOR_PENDING_REVIEW",
+                "Your application is under review. We'll email you when it's decided.");
+        assertVendorLoginBlocked(VendorAccountStatus.REJECTED, "VENDOR_REJECTED",
+                "Your application was not approved. Check your email for the reasons, then register again to re-apply.");
+        // No status at all (hand-made row): fail closed
+        assertVendorLoginBlocked(null, "VENDOR_REGISTRATION_INCOMPLETE",
+                "Your vendor registration isn't finished. Register again with this email to continue.");
+
+        verify(refreshTokenService, never()).create(anyLong());
+    }
+
+    @Test
+    void vendorWithWrongPasswordGetsThePlain401SoTheStatusCantBeProbed() {
+        for (VendorAccountStatus status : VendorAccountStatus.values()) {
+            when(userService.findAccountByEmail("vendor@example.com"))
+                    .thenReturn(Optional.of(vendorAccount(true, status)));
+
+            assertThatThrownBy(() -> authService.login(new LoginRequest("vendor@example.com", "WrongPassword1")))
+                    .as(status.name())
+                    .isInstanceOf(UnauthorizedException.class)
+                    .hasMessage("Invalid email or password");
+        }
+    }
+
+    @Test
+    void disabledVendorGetsAccountDisabledWithoutACode() {
+        when(userService.findAccountByEmail("vendor@example.com"))
+                .thenReturn(Optional.of(vendorAccount(false, VendorAccountStatus.REJECTED)));
+
+        assertThatThrownBy(() -> authService.login(new LoginRequest("vendor@example.com", "Password1")))
+                .isInstanceOf(ForbiddenException.class)
+                .hasMessage("Account is disabled")
+                .satisfies(ex -> assertThat(((ForbiddenException) ex).getCode()).isNull());
+    }
+
+    @Test
+    void unverifiedCoupleCanStillLogIn() {
+        // account(true) is a couple; email_verified isn't checked for couples (PM decision)
+        when(userService.findAccountByEmail("couple@example.com")).thenReturn(Optional.of(account(true)));
+        when(refreshTokenService.create(1L)).thenReturn("raw-refresh-token");
+
+        assertThat(authService.login(new LoginRequest("couple@example.com", "Password1")).refreshToken())
+                .isEqualTo("raw-refresh-token");
+    }
+
+    @Test
+    void refreshForANotApprovedVendorRevokesEverythingAndReturns403WithTheCode() {
+        when(refreshTokenService.consume("old-refresh-token")).thenReturn(2L);
+        when(userService.findAccountById(2L))
+                .thenReturn(Optional.of(vendorAccount(true, VendorAccountStatus.REJECTED)));
+
+        assertThatThrownBy(() -> authService.refresh("old-refresh-token"))
+                .isInstanceOf(ForbiddenException.class)
+                .satisfies(ex -> assertThat(((ForbiddenException) ex).getCode()).isEqualTo("VENDOR_REJECTED"));
+        verify(refreshTokenService).revokeAllForUser(2L);
+        verify(refreshTokenService, never()).create(anyLong());
+    }
+
+    @Test
+    void refreshForAnApprovedVendorWorks() {
+        when(refreshTokenService.consume("old-refresh-token")).thenReturn(2L);
+        when(userService.findAccountById(2L))
+                .thenReturn(Optional.of(vendorAccount(true, VendorAccountStatus.APPROVED)));
+        when(refreshTokenService.create(2L)).thenReturn("new-refresh-token");
+
+        assertThat(authService.refresh("old-refresh-token").refreshToken()).isEqualTo("new-refresh-token");
+        verify(refreshTokenService, never()).revokeAllForUser(anyLong());
+    }
+
+    @Test
+    void refreshKeepsItsRevokesWhenItReturns403() throws Exception {
+        // The revoke above must be saved even though a 403 is thrown
+        Transactional tx = AuthService.class.getMethod("refresh", String.class).getAnnotation(Transactional.class);
+        assertThat(tx.noRollbackFor()).contains(ForbiddenException.class);
+    }
+
+    private void assertVendorLoginBlocked(VendorAccountStatus status, String code, String message) {
+        when(userService.findAccountByEmail("vendor@example.com")).thenReturn(Optional.of(vendorAccount(true, status)));
+
+        assertThatThrownBy(() -> authService.login(new LoginRequest("vendor@example.com", "Password1")))
+                .as(String.valueOf(status))
+                .isInstanceOf(ForbiddenException.class)
+                .hasMessage(message)
+                .satisfies(ex -> assertThat(((ForbiddenException) ex).getCode()).isEqualTo(code));
+    }
+
+    private UserAccount vendorAccount(boolean active, VendorAccountStatus status) {
+        return new UserAccount(2L, "vendor@example.com", passwordHash, Role.VENDOR, "Saman Studio", active, status);
+    }
+
     @Test
     void refreshWithBadTokenReturns401() {
         when(refreshTokenService.consume("bad"))
@@ -208,7 +332,8 @@ class AuthServiceTest {
     @Test
     void resetLinkHandlesATrailingSlashInTheFrontendUrl() {
         AuthService withSlash = new AuthService(userService, refreshTokenService, passwordResetService,
-                emailVerificationService, emailService, jwtService, passwordEncoder, authProperties, "https://smw.example/");
+                emailVerificationService, vendorApplicationTokenService, emailService, jwtService, passwordEncoder,
+                authProperties, "https://smw.example/");
         when(userService.findAccountByEmail("couple@example.com")).thenReturn(Optional.of(account(true)));
         when(passwordResetService.createToken(1L)).thenReturn("abc_-XYZ");
 
@@ -259,114 +384,200 @@ class AuthServiceTest {
         verifyNoInteractions(refreshTokenService);
     }
 
-    // ---- verify email ----
+    // ---- verify email (SMW-89 codes) ----
 
     @Test
-    void verifyEmailUsesTheLinkAndMarksTheUserVerified() {
-        when(emailVerificationService.findUserId("raw-verify-token")).thenReturn(Optional.of(1L));
-        when(userService.findAccountById(1L)).thenReturn(Optional.of(account(true)));
-        when(userService.getById(1L)).thenReturn(profile(false));
+    void rightCodeVerifiesTheEmail() {
+        unverifiedActiveUser();
+        when(emailVerificationService.verify(1L, "042913")).thenReturn(VerifyResult.VERIFIED);
 
-        authService.verifyEmail("raw-verify-token");
+        // A couple gets no application token: 204
+        assertThat(authService.verifyEmail("couple@example.com", "042913")).isEmpty();
 
-        InOrder order = inOrder(emailVerificationService, userService);
-        order.verify(emailVerificationService).consume("raw-verify-token");
-        order.verify(userService).markEmailVerified(1L);
+        verify(emailVerificationService).verify(1L, "042913");
+        verifyNoInteractions(vendorApplicationTokenService);
+    }
+
+    // ---- verify: vendors get the application token (SMW-90) ----
+
+    @Test
+    void vendorWithTheRightCodeGetsAnApplicationToken() {
+        unverifiedVendor();
+        when(emailVerificationService.verify(2L, "042913")).thenReturn(VerifyResult.VERIFIED);
+        when(vendorApplicationTokenService.createToken(2L)).thenReturn("raw-application-token");
+        when(vendorApplicationTokenService.expiresInSeconds()).thenReturn(3600L);
+
+        assertThat(authService.verifyEmail("vendor@example.com", "042913"))
+                .contains(new VerifyEmailResponse("raw-application-token", 3600));
+
+        // The token only after the code was accepted
+        InOrder order = inOrder(emailVerificationService, vendorApplicationTokenService);
+        order.verify(emailVerificationService).verify(2L, "042913");
+        order.verify(vendorApplicationTokenService).createToken(2L);
     }
 
     @Test
-    void verifyEmailWhenAlreadyVerifiedIsFine() {
-        // Even a used or expired link of a verified user just answers 204
-        when(emailVerificationService.findUserId("old-link")).thenReturn(Optional.of(1L));
-        when(userService.findAccountById(1L)).thenReturn(Optional.of(account(true)));
+    void vendorWithAWrongOrLockedCodeGetsNoToken() {
+        unverifiedVendor();
+        when(emailVerificationService.verify(2L, "111111")).thenReturn(VerifyResult.INVALID);
+        when(emailVerificationService.verify(2L, "222222")).thenReturn(VerifyResult.LOCKED);
+
+        assertThatThrownBy(() -> authService.verifyEmail("vendor@example.com", "111111"))
+                .isInstanceOf(BadRequestException.class);
+        assertThatThrownBy(() -> authService.verifyEmail("vendor@example.com", "222222"))
+                .isInstanceOf(BadRequestException.class);
+        verifyNoInteractions(vendorApplicationTokenService);
+    }
+
+    @Test
+    void alreadyVerifiedVendorGetsNoTokenBecauseNoCodeWasChecked() {
+        when(userService.findAccountByEmail("vendor@example.com")).thenReturn(Optional.of(
+                vendorAccount(true, VendorAccountStatus.APPLICATION_NOT_SUBMITTED)));
+        when(userService.getById(2L)).thenReturn(vendorProfile(true));
+
+        assertThat(authService.verifyEmail("vendor@example.com", "000000")).isEmpty();
+        verifyNoInteractions(emailVerificationService, vendorApplicationTokenService);
+    }
+
+    private void unverifiedVendor() {
+        when(userService.findAccountByEmail("vendor@example.com")).thenReturn(Optional.of(
+                vendorAccount(true, VendorAccountStatus.EMAIL_NOT_VERIFIED)));
+        when(userService.getById(2L)).thenReturn(vendorProfile(false));
+    }
+
+    private static UserResponse vendorProfile(boolean emailVerified) {
+        return new UserResponse(2L, "vendor@example.com", Role.VENDOR, "Saman Studio", null, "ACTIVE",
+                emailVerified, Instant.parse("2026-12-03T10:00:00Z"),
+                emailVerified ? VendorAccountStatus.APPLICATION_NOT_SUBMITTED : VendorAccountStatus.EMAIL_NOT_VERIFIED);
+    }
+
+    @Test
+    void wrongCodeReturns400InvalidOrExpired() {
+        unverifiedActiveUser();
+        when(emailVerificationService.verify(1L, "111111")).thenReturn(VerifyResult.INVALID);
+
+        assertThatThrownBy(() -> authService.verifyEmail("couple@example.com", "111111"))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessage("Invalid or expired code")
+                .satisfies(ex -> assertThat(((BadRequestException) ex).getCode()).isEqualTo("VERIFICATION_CODE_INVALID"));
+    }
+
+    @Test
+    void lockedCodeReturns400TooManyAttempts() {
+        unverifiedActiveUser();
+        when(emailVerificationService.verify(1L, "111111")).thenReturn(VerifyResult.LOCKED);
+
+        assertThatThrownBy(() -> authService.verifyEmail("couple@example.com", "111111"))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessage("Too many attempts. Request a new code.")
+                .satisfies(ex -> assertThat(((BadRequestException) ex).getCode()).isEqualTo("VERIFICATION_CODE_LOCKED"));
+    }
+
+    @Test
+    void unknownEmailGetsTheSameAnswerAsAWrongCode() {
+        when(userService.findAccountByEmail("nobody@example.com")).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> authService.verifyEmail("nobody@example.com", "042913"))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessage(EmailVerificationService.INVALID_CODE)
+                .satisfies(ex -> assertThat(((BadRequestException) ex).getCode()).isEqualTo("VERIFICATION_CODE_INVALID"));
+        verifyNoInteractions(emailVerificationService);
+    }
+
+    @Test
+    void verifyForDisabledAccountReturns400() {
+        when(userService.findAccountByEmail("couple@example.com")).thenReturn(Optional.of(account(false)));
+
+        assertThatThrownBy(() -> authService.verifyEmail("couple@example.com", "042913"))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessage(EmailVerificationService.INVALID_CODE)
+                .satisfies(ex -> assertThat(((BadRequestException) ex).getCode()).isEqualTo("VERIFICATION_CODE_INVALID"));
+        verifyNoInteractions(emailVerificationService);
+    }
+
+    @Test
+    void alreadyVerifiedIsFineAndChecksNoCode() {
+        when(userService.findAccountByEmail("couple@example.com")).thenReturn(Optional.of(account(true)));
         when(userService.getById(1L)).thenReturn(profile(true));
 
-        authService.verifyEmail("old-link");
+        authService.verifyEmail("couple@example.com", "000000");
 
-        verify(emailVerificationService, never()).consume(anyString());
+        // No try counted, nothing marked
+        verifyNoInteractions(emailVerificationService);
         verify(userService, never()).markEmailVerified(anyLong());
     }
 
     @Test
-    void verifyEmailWithUnknownLinkReturns400() {
-        when(emailVerificationService.findUserId("bad")).thenReturn(Optional.empty());
-
-        assertThatThrownBy(() -> authService.verifyEmail("bad"))
-                .isInstanceOf(BadRequestException.class)
-                .hasMessage("This verification link is invalid or has expired");
-        verify(userService, never()).markEmailVerified(anyLong());
+    void verifyEmailIsNotTransactional() throws Exception {
+        // The trap: with @Transactional here, the 400 would roll back the counted try
+        // (EmailVerificationServiceDbTest shows that on a real database)
+        assertThat(AuthService.class.isAnnotationPresent(Transactional.class)).isFalse();
+        assertThat(AuthService.class.getMethod("verifyEmail", String.class, String.class)
+                .isAnnotationPresent(Transactional.class)).isFalse();
     }
 
-    @Test
-    void verifyEmailWithUsedOrExpiredLinkOfUnverifiedUserReturns400() {
-        when(emailVerificationService.findUserId("expired")).thenReturn(Optional.of(1L));
-        when(userService.findAccountById(1L)).thenReturn(Optional.of(account(true)));
-        when(userService.getById(1L)).thenReturn(profile(false));
-        when(emailVerificationService.consume("expired"))
-                .thenThrow(new BadRequestException(EmailVerificationService.INVALID_VERIFICATION_LINK));
-
-        assertThatThrownBy(() -> authService.verifyEmail("expired"))
-                .isInstanceOf(BadRequestException.class)
-                .hasMessage(EmailVerificationService.INVALID_VERIFICATION_LINK);
-        verify(userService, never()).markEmailVerified(anyLong());
-    }
-
-    @Test
-    void verifyEmailForDisabledAccountReturns400() {
-        when(emailVerificationService.findUserId("raw-verify-token")).thenReturn(Optional.of(1L));
-        when(userService.findAccountById(1L)).thenReturn(Optional.of(account(false)));
-
-        assertThatThrownBy(() -> authService.verifyEmail("raw-verify-token"))
-                .isInstanceOf(BadRequestException.class)
-                .hasMessage(EmailVerificationService.INVALID_VERIFICATION_LINK);
-        verify(emailVerificationService, never()).consume(anyString());
-        verify(userService, never()).markEmailVerified(anyLong());
-    }
-
-    // ---- resend verification ----
+    // ---- resend verification (SMW-89: public, by email) ----
 
     @Test
     @SuppressWarnings("unchecked")
-    void resendSendsANewLinkToAnUnverifiedUser() {
-        when(userService.findAccountById(1L)).thenReturn(Optional.of(account(true)));
-        when(userService.getById(1L)).thenReturn(profile(false));
-        when(emailVerificationService.createToken(1L)).thenReturn("new-verify-token");
+    void resendSendsANewCodeToAnUnverifiedUser() {
+        unverifiedActiveUser();
+        when(emailVerificationService.secondsUntilResendAllowed(1L)).thenReturn(0L);
+        when(emailVerificationService.createCode(1L)).thenReturn("042913");
 
-        authService.resendVerification(1L);
+        authService.resendVerification("couple@example.com");
 
         ArgumentCaptor<Map<String, Object>> model = ArgumentCaptor.forClass(Map.class);
-        verify(emailService).send(eq("couple@example.com"), eq("Verify your email for Start My Wedding"),
+        verify(emailService).send(eq("couple@example.com"), eq("Your Start My Wedding verification code"),
                 eq("verify-email"), model.capture());
-        assertThat(model.getValue())
-                .containsEntry("verifyLink", "http://localhost:5173/verify-email?token=new-verify-token");
+        assertThat(model.getValue()).containsEntry("code", "042913");
+    }
+
+    @Test
+    void resendWithinTheCooldownReturns429WithTheSecondsLeft() {
+        unverifiedActiveUser();
+        when(emailVerificationService.secondsUntilResendAllowed(1L)).thenReturn(42L);
+
+        assertThatThrownBy(() -> authService.resendVerification("couple@example.com"))
+                .isInstanceOfSatisfying(TooManyRequestsException.class, ex -> {
+                    assertThat(ex.getRetryAfterSeconds()).isEqualTo(42);
+                    assertThat(ex).hasMessage("Please wait 42 seconds before requesting a new code.");
+                    assertThat(ex.getCode()).isEqualTo("RESEND_COOLDOWN");
+                });
+        verify(emailVerificationService, never()).createCode(anyLong());
+        verifyNoInteractions(emailService);
+    }
+
+    @Test
+    void resendWaitMessageSaysSecondForOne() {
+        assertThat(AuthService.resendWaitMessage(1)).isEqualTo("Please wait 1 second before requesting a new code.");
+    }
+
+    @Test
+    void resendForUnknownEmailSendsNothing() {
+        when(userService.findAccountByEmail("nobody@example.com")).thenReturn(Optional.empty());
+
+        authService.resendVerification("nobody@example.com");
+
+        verifyNoInteractions(emailVerificationService, emailService);
     }
 
     @Test
     void resendForVerifiedUserSendsNothing() {
-        when(userService.findAccountById(1L)).thenReturn(Optional.of(account(true)));
+        when(userService.findAccountByEmail("couple@example.com")).thenReturn(Optional.of(account(true)));
         when(userService.getById(1L)).thenReturn(profile(true));
 
-        authService.resendVerification(1L);
+        authService.resendVerification("couple@example.com");
 
         verifyNoInteractions(emailVerificationService, emailService);
     }
 
     @Test
-    void resendForDisabledUserReturns403() {
-        when(userService.findAccountById(1L)).thenReturn(Optional.of(account(false)));
+    void resendForDisabledAccountSendsNothingQuietly() {
+        when(userService.findAccountByEmail("couple@example.com")).thenReturn(Optional.of(account(false)));
 
-        assertThatThrownBy(() -> authService.resendVerification(1L))
-                .isInstanceOf(ForbiddenException.class)
-                .hasMessage("Account is disabled");
-        verifyNoInteractions(emailVerificationService, emailService);
-    }
+        authService.resendVerification("couple@example.com");
 
-    @Test
-    void resendForDeletedUserReturns401() {
-        when(userService.findAccountById(1L)).thenReturn(Optional.empty());
-
-        assertThatThrownBy(() -> authService.resendVerification(1L))
-                .isInstanceOf(UnauthorizedException.class);
         verifyNoInteractions(emailVerificationService, emailService);
     }
 
@@ -386,45 +597,71 @@ class AuthServiceTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void registerSendsAVerificationEmailWithTheLink() {
+    void registerEmailsTheCodeWithoutALink() {
         RegisterRequest request = new RegisterRequest("couple@example.com", "Password1", "Nimal Perera", null);
         UserResponse created = registered(1L, "couple@example.com", "Nimal Perera", Role.COUPLE);
         when(userService.createUser(any(), any(), any(), any(), any())).thenReturn(created);
-        when(emailVerificationService.createToken(1L)).thenReturn("raw-verify-token");
+        when(emailVerificationService.createCode(1L)).thenReturn("042913");
 
         UserResponse result = authService.register(request, Role.COUPLE);
 
         assertThat(result).isEqualTo(created);
         ArgumentCaptor<Map<String, Object>> model = ArgumentCaptor.forClass(Map.class);
-        verify(emailService).send(eq("couple@example.com"), eq("Verify your email for Start My Wedding"),
+        verify(emailService).send(eq("couple@example.com"), eq("Your Start My Wedding verification code"),
                 eq("verify-email"), model.capture());
-        assertThat(model.getValue())
-                .containsEntry("fullName", "Nimal Perera")
-                .containsEntry("verifyLink", "http://localhost:5173/verify-email?token=raw-verify-token")
-                .containsEntry("expiresInHours", 24L);
+        // Exactly these three, so no link sneaks back in
+        assertThat(model.getValue()).containsExactlyInAnyOrderEntriesOf(Map.of(
+                "fullName", "Nimal Perera",
+                "code", "042913",
+                "expiresInMinutes", 10L));
     }
 
     @Test
-    void registerTokenIsMadeOnlyAfterTheUserExists() {
+    void registerNeverLogsTheCode() {
+        RegisterRequest request = new RegisterRequest("couple@example.com", "Password1", "Nimal Perera", null);
+        when(userService.createUser(any(), any(), any(), any(), any()))
+                .thenReturn(registered(1L, "couple@example.com", "Nimal Perera", Role.COUPLE));
+        when(emailVerificationService.createCode(1L)).thenReturn("042913");
+        // Also the failure path, which logs a warning
+        doThrow(new IllegalStateException("SMTP down 042913")).when(emailService).send(anyString(), anyString(),
+                anyString(), any());
+
+        Logger logger = (Logger) LoggerFactory.getLogger(AuthService.class);
+        ListAppender<ILoggingEvent> logs = new ListAppender<>();
+        logs.start();
+        logger.addAppender(logs);
+        try {
+            authService.register(request, Role.COUPLE);
+        } finally {
+            logger.detachAppender(logs);
+        }
+
+        assertThat(logs.list).isNotEmpty();
+        assertThat(logs.list).extracting(ILoggingEvent::getFormattedMessage)
+                .noneMatch(message -> message.contains("042913"));
+    }
+
+    @Test
+    void registerCodeIsMadeOnlyAfterTheUserExists() {
         RegisterRequest request = new RegisterRequest("vendor@example.com", "Password1", "Saman Studio", null);
         when(userService.createUser(any(), any(), any(), any(), any()))
                 .thenReturn(registered(2L, "vendor@example.com", "Saman Studio", Role.VENDOR));
-        when(emailVerificationService.createToken(2L)).thenReturn("raw-verify-token");
+        when(emailVerificationService.createCode(2L)).thenReturn("042913");
 
         authService.register(request, Role.VENDOR);
 
         InOrder order = inOrder(userService, emailVerificationService, emailService);
         order.verify(userService).createUser(any(), any(), any(), any(), any());
-        order.verify(emailVerificationService).createToken(2L);
+        order.verify(emailVerificationService).createCode(2L);
         order.verify(emailService).send(eq("vendor@example.com"), anyString(), eq("verify-email"), any());
     }
 
     @Test
-    void registerStillSucceedsWhenTheTokenCantBeSaved() {
+    void registerStillSucceedsWhenTheCodeCantBeSaved() {
         RegisterRequest request = new RegisterRequest("couple@example.com", "Password1", "Nimal Perera", null);
         UserResponse created = registered(1L, "couple@example.com", "Nimal Perera", Role.COUPLE);
         when(userService.createUser(any(), any(), any(), any(), any())).thenReturn(created);
-        when(emailVerificationService.createToken(1L)).thenThrow(new IllegalStateException("DB hiccup"));
+        when(emailVerificationService.createCode(1L)).thenThrow(new IllegalStateException("DB hiccup"));
 
         assertThat(authService.register(request, Role.COUPLE)).isEqualTo(created);
         verifyNoInteractions(emailService);
@@ -435,7 +672,7 @@ class AuthServiceTest {
         RegisterRequest request = new RegisterRequest("couple@example.com", "Password1", "Nimal Perera", null);
         UserResponse created = registered(1L, "couple@example.com", "Nimal Perera", Role.COUPLE);
         when(userService.createUser(any(), any(), any(), any(), any())).thenReturn(created);
-        when(emailVerificationService.createToken(1L)).thenReturn("raw-verify-token");
+        when(emailVerificationService.createCode(1L)).thenReturn("042913");
         doThrow(new IllegalStateException("SMTP down")).when(emailService).send(anyString(), anyString(),
                 anyString(), any());
 
@@ -463,14 +700,151 @@ class AuthServiceTest {
         verifyNoInteractions(emailVerificationService, emailService);
     }
 
+    // ---- register: existing emails and vendor re-apply (SMW-90) ----
+
+    private static final RegisterRequest VENDOR_REQUEST =
+            new RegisterRequest("vendor@example.com", "NewPassword1", "Saman Studio", "+94771234567");
+
+    @Test
+    void vendorRegisterWithACoupleOrAdminEmailIs409() {
+        for (Role role : new Role[] { Role.COUPLE, Role.ADMIN }) {
+            when(userService.findAccountByEmail("vendor@example.com"))
+                    .thenReturn(Optional.of(existing(role, true, null)));
+
+            assertThatThrownBy(() -> authService.register(VENDOR_REQUEST, Role.VENDOR))
+                    .isInstanceOf(DuplicateResourceException.class)
+                    .hasMessage("Email already registered");
+        }
+        assertNothingChangedOrSent();
+    }
+
+    @Test
+    void vendorRegisterWithAnApprovedVendorEmailIs409() {
+        when(userService.findAccountByEmail("vendor@example.com"))
+                .thenReturn(Optional.of(existing(Role.VENDOR, true, VendorAccountStatus.APPROVED)));
+
+        assertThatThrownBy(() -> authService.register(VENDOR_REQUEST, Role.VENDOR))
+                .isInstanceOf(DuplicateResourceException.class)
+                .hasMessage("Email already registered")
+                .satisfies(ex -> assertThat(((DuplicateResourceException) ex).getCode()).isNull());
+        assertNothingChangedOrSent();
+    }
+
+    @Test
+    void vendorRegisterUnderReviewIs409WithItsOwnMessage() {
+        when(userService.findAccountByEmail("vendor@example.com"))
+                .thenReturn(Optional.of(existing(Role.VENDOR, true, VendorAccountStatus.PENDING_REVIEW)));
+
+        assertThatThrownBy(() -> authService.register(VENDOR_REQUEST, Role.VENDOR))
+                .isInstanceOf(DuplicateResourceException.class)
+                .hasMessage("Your application is already under review.")
+                .satisfies(ex -> assertThat(((DuplicateResourceException) ex).getCode()).isEqualTo("VENDOR_APPLICATION_UNDER_REVIEW"));
+        assertNothingChangedOrSent();
+    }
+
+    @Test
+    void disabledVendorCantReapplyWhateverItsStatus() {
+        for (VendorAccountStatus status : VendorAccountStatus.values()) {
+            when(userService.findAccountByEmail("vendor@example.com"))
+                    .thenReturn(Optional.of(existing(Role.VENDOR, false, status)));
+
+            assertThatThrownBy(() -> authService.register(VENDOR_REQUEST, Role.VENDOR))
+                    .as(status.name())
+                    .isInstanceOf(DuplicateResourceException.class)
+                    .hasMessage("Email already registered");
+        }
+        assertNothingChangedOrSent();
+    }
+
+    @Test
+    void vendorWithoutAStatusCantReapply() {
+        // Only possible with hand-written SQL; fail closed
+        when(userService.findAccountByEmail("vendor@example.com"))
+                .thenReturn(Optional.of(existing(Role.VENDOR, true, null)));
+
+        assertThatThrownBy(() -> authService.register(VENDOR_REQUEST, Role.VENDOR))
+                .hasMessage("Email already registered");
+        assertNothingChangedOrSent();
+    }
+
+    @Test
+    void vendorCanReapplyFromEachOpenStatus() {
+        for (VendorAccountStatus status : new VendorAccountStatus[] { VendorAccountStatus.EMAIL_NOT_VERIFIED,
+                VendorAccountStatus.APPLICATION_NOT_SUBMITTED, VendorAccountStatus.REJECTED }) {
+            UserResponse restarted = registered(2L, "vendor@example.com", "Saman Studio", Role.VENDOR);
+            when(userService.findAccountByEmail("vendor@example.com"))
+                    .thenReturn(Optional.of(existing(Role.VENDOR, true, status)));
+            when(userService.restartVendorRegistration(2L, "NewPassword1", "Saman Studio", "+94771234567"))
+                    .thenReturn(restarted);
+            when(emailVerificationService.createCode(2L)).thenReturn("042913");
+
+            assertThat(authService.register(VENDOR_REQUEST, Role.VENDOR)).as(status.name()).isEqualTo(restarted);
+        }
+
+        verify(userService, never()).createUser(any(), any(), any(), any(), any());
+        verify(userService, times(3))
+                .restartVendorRegistration(2L, "NewPassword1", "Saman Studio", "+94771234567");
+        verify(refreshTokenService, times(3)).revokeAllForUser(2L);
+        // An old application token never survives a re-apply
+        verify(vendorApplicationTokenService, times(3)).closeAll(2L);
+        verify(emailService, times(3)).send(eq("vendor@example.com"),
+                eq("Your Start My Wedding verification code"), eq("verify-email"), any());
+        // Re-apply never logs anyone in
+        verify(refreshTokenService, never()).create(anyLong());
+    }
+
+    @Test
+    void reapplyChecksTheCooldownFirstAndChangesNothingOn429() {
+        when(userService.findAccountByEmail("vendor@example.com"))
+                .thenReturn(Optional.of(existing(Role.VENDOR, true, VendorAccountStatus.REJECTED)));
+        when(emailVerificationService.secondsUntilResendAllowed(2L)).thenReturn(42L);
+
+        assertThatThrownBy(() -> authService.register(VENDOR_REQUEST, Role.VENDOR))
+                .isInstanceOf(TooManyRequestsException.class)
+                .hasMessage("Please wait 42 seconds before requesting a new code.")
+                .satisfies(ex -> assertThat(((TooManyRequestsException) ex).getRetryAfterSeconds()).isEqualTo(42))
+                .satisfies(ex -> assertThat(((TooManyRequestsException) ex).getCode()).isEqualTo("VENDOR_REAPPLY_COOLDOWN"));
+        assertNothingChangedOrSent();
+    }
+
+    @Test
+    void coupleRegisterNeverReappliesAVendorAccount() {
+        RegisterRequest request = new RegisterRequest("vendor@example.com", "Password1", "Nimal Perera", null);
+        when(userService.createUser(any(), any(), any(), any(), any()))
+                .thenThrow(new DuplicateResourceException("Email already registered"));
+
+        assertThatThrownBy(() -> authService.register(request, Role.COUPLE))
+                .hasMessage("Email already registered");
+        verify(userService, never()).restartVendorRegistration(anyLong(), any(), any(), any());
+    }
+
+    private void assertNothingChangedOrSent() {
+        verify(userService, never()).createUser(any(), any(), any(), any(), any());
+        verify(userService, never()).restartVendorRegistration(anyLong(), any(), any(), any());
+        verify(refreshTokenService, never()).revokeAllForUser(anyLong());
+        verify(vendorApplicationTokenService, never()).closeAll(anyLong());
+        verify(emailVerificationService, never()).createCode(anyLong());
+        verifyNoInteractions(emailService);
+    }
+
+    private UserAccount existing(Role role, boolean active, VendorAccountStatus vendorStatus) {
+        return new UserAccount(2L, "vendor@example.com", passwordHash, role, "Old Name", active, vendorStatus);
+    }
+
     private static UserResponse profile(boolean emailVerified) {
         return new UserResponse(1L, "couple@example.com", Role.COUPLE, "Nimal Perera", null, "ACTIVE",
-                emailVerified, Instant.parse("2026-12-03T10:00:00Z"));
+                emailVerified, Instant.parse("2026-12-03T10:00:00Z"), null);
     }
 
     private static UserResponse registered(Long id, String email, String fullName, Role role) {
         return new UserResponse(id, email, role, fullName, null, "ACTIVE", false,
-                Instant.parse("2026-12-03T10:00:00Z"));
+                Instant.parse("2026-12-03T10:00:00Z"),
+                role == Role.VENDOR ? VendorAccountStatus.EMAIL_NOT_VERIFIED : null);
+    }
+
+    private void unverifiedActiveUser() {
+        when(userService.findAccountByEmail("couple@example.com")).thenReturn(Optional.of(account(true)));
+        when(userService.getById(1L)).thenReturn(profile(false));
     }
 
     private UserAccount account(boolean active) {

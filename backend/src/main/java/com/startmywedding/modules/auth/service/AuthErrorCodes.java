@@ -1,0 +1,16 @@
+package com.startmywedding.modules.auth.service;
+
+// Machine-readable ErrorResponse.code values for auth errors; the frontend reacts on these, not on messages.
+// The vendor login 403 codes live in VendorLoginBlock.
+public final class AuthErrorCodes {
+
+    // Wrong, expired or missing code, or unknown/disabled email: one code on purpose
+    public static final String VERIFICATION_CODE_INVALID = "VERIFICATION_CODE_INVALID";
+    public static final String VERIFICATION_CODE_LOCKED = "VERIFICATION_CODE_LOCKED";
+    public static final String RESEND_COOLDOWN = "RESEND_COOLDOWN";
+    public static final String VENDOR_REAPPLY_COOLDOWN = "VENDOR_REAPPLY_COOLDOWN";
+    public static final String VENDOR_APPLICATION_UNDER_REVIEW = "VENDOR_APPLICATION_UNDER_REVIEW";
+
+    private AuthErrorCodes() {
+    }
+}

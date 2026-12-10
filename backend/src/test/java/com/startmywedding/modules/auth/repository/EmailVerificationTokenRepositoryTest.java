@@ -22,7 +22,7 @@ import org.testcontainers.mysql.MySQLContainer;
 import com.startmywedding.common.config.JpaConfig;
 import com.startmywedding.modules.auth.entity.EmailVerificationToken;
 
-// Real Flyway migration in a throwaway MySQL (skipped if Docker isn't running).
+// Real Flyway migrations (incl. the SMW-89 code change) in a throwaway MySQL (skipped if Docker isn't running).
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import(JpaConfig.class)
@@ -35,6 +35,7 @@ class EmailVerificationTokenRepositoryTest {
 
     // MySQL keeps microseconds, so compare at that precision
     private static final Instant NOW = Instant.now().truncatedTo(ChronoUnit.MICROS);
+    private static final int MAX_ATTEMPTS = 5;
 
     @Autowired
     private EmailVerificationTokenRepository repository;
@@ -43,89 +44,167 @@ class EmailVerificationTokenRepositoryTest {
     private TestEntityManager entityManager;
 
     @Test
-    void savesTokenAndFindsItByHash() {
+    void savesACodeWithZeroAttempts() {
         Long userId = insertUser("couple@example.com");
-        repository.saveAndFlush(newToken(userId, hash('a')));
+        Long id = repository.saveAndFlush(newCode(userId, hash('a'))).getId();
+        entityManager.clear();
 
-        EmailVerificationToken found = repository.findByTokenHash(hash('a')).orElseThrow();
+        EmailVerificationToken found = repository.findById(id).orElseThrow();
 
         assertThat(found.getUserId()).isEqualTo(userId);
-        assertThat(found.getExpiresAt()).isEqualTo(NOW.plus(Duration.ofHours(24)));
+        assertThat(found.getCodeHash()).isEqualTo(hash('a'));
+        assertThat(found.getAttempts()).isZero();
+        assertThat(found.getExpiresAt()).isEqualTo(NOW.plus(Duration.ofMinutes(10)));
         assertThat(found.isUsed()).isFalse();
         assertThat(found.getCreatedAt()).isNotNull();
         assertThat(found.getUpdatedAt()).isNotNull();
-        assertThat(repository.findByTokenHash(hash('b'))).isEmpty();
     }
 
     @Test
-    void duplicateHashIsRejected() {
+    void sameHashTwiceIsAllowed() {
+        // Codes can repeat, so the old unique index on the hash must be gone
         Long userId = insertUser("couple@example.com");
-        repository.saveAndFlush(newToken(userId, hash('a')));
+        repository.saveAndFlush(newCode(userId, hash('a')));
 
-        assertThatThrownBy(() -> repository.saveAndFlush(newToken(userId, hash('a'))))
-                .isInstanceOf(DataIntegrityViolationException.class);
+        repository.saveAndFlush(newCode(userId, hash('a')));
+
+        assertThat(repository.count()).isEqualTo(2);
     }
 
     @Test
     void unknownUserIsRejectedByTheForeignKey() {
-        assertThatThrownBy(() -> repository.saveAndFlush(newToken(999_999L, hash('a'))))
+        assertThatThrownBy(() -> repository.saveAndFlush(newCode(999_999L, hash('a'))))
                 .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void findsTheUsersOpenCodeOnly() {
+        Long userId = insertUser("couple@example.com");
+        Long otherUserId = insertUser("other@example.com");
+        EmailVerificationToken used = newCode(userId, hash('a'));
+        used.setUsedAt(NOW.minusSeconds(60));
+        repository.saveAndFlush(used);
+        Long openId = repository.saveAndFlush(newCode(userId, hash('b'))).getId();
+        repository.saveAndFlush(newCode(otherUserId, hash('c')));
+
+        assertThat(repository.findFirstByUserIdAndUsedAtIsNullOrderByIdDesc(userId))
+                .map(EmailVerificationToken::getId).contains(openId);
+    }
+
+    @Test
+    void noOpenCodeWhenAllAreUsed() {
+        Long userId = insertUser("couple@example.com");
+        EmailVerificationToken used = newCode(userId, hash('a'));
+        used.setUsedAt(NOW);
+        repository.saveAndFlush(used);
+
+        assertThat(repository.findFirstByUserIdAndUsedAtIsNullOrderByIdDesc(userId)).isEmpty();
+    }
+
+    @Test
+    void newestCodeIsFoundEvenWhenUsed() {
+        // The resend cooldown counts from the last code sent, used or not
+        Long userId = insertUser("couple@example.com");
+        repository.saveAndFlush(newCode(userId, hash('a')));
+        EmailVerificationToken newest = newCode(userId, hash('b'));
+        newest.setUsedAt(NOW);
+        Long newestId = repository.saveAndFlush(newest).getId();
+
+        assertThat(repository.findFirstByUserIdOrderByIdDesc(userId))
+                .map(EmailVerificationToken::getId).contains(newestId);
+        assertThat(repository.findFirstByUserIdOrderByIdDesc(999_999L)).isEmpty();
+    }
+
+    @Test
+    void recordAttemptCountsUpToTheMaxThenStops() {
+        Long userId = insertUser("couple@example.com");
+        Long id = repository.saveAndFlush(newCode(userId, hash('a'))).getId();
+
+        for (int i = 0; i < MAX_ATTEMPTS; i++) {
+            assertThat(repository.recordAttempt(id, MAX_ATTEMPTS, NOW)).isEqualTo(1);
+        }
+        // Locked: the 6th try isn't counted and gets 0
+        assertThat(repository.recordAttempt(id, MAX_ATTEMPTS, NOW)).isZero();
+
+        EmailVerificationToken code = repository.findById(id).orElseThrow();
+        assertThat(code.getAttempts()).isEqualTo(MAX_ATTEMPTS);
+        assertThat(code.isLocked(MAX_ATTEMPTS)).isTrue();
+    }
+
+    @Test
+    void recordAttemptOnAUsedCodeDoesNothing() {
+        Long userId = insertUser("couple@example.com");
+        EmailVerificationToken used = newCode(userId, hash('a'));
+        used.setUsedAt(NOW);
+        Long id = repository.saveAndFlush(used).getId();
+
+        assertThat(repository.recordAttempt(id, MAX_ATTEMPTS, NOW)).isZero();
+        assertThat(repository.findById(id).orElseThrow().getAttempts()).isZero();
     }
 
     @Test
     void markUsedWorksOnlyOnce() {
         Long userId = insertUser("couple@example.com");
-        Long id = repository.saveAndFlush(newToken(userId, hash('a'))).getId();
+        Long id = repository.saveAndFlush(newCode(userId, hash('a'))).getId();
 
         assertThat(repository.markUsed(id, NOW)).isEqualTo(1);
-        // Second click on the same link
+        // Second try with the same code
         assertThat(repository.markUsed(id, NOW.plusSeconds(1))).isZero();
 
-        EmailVerificationToken token = repository.findById(id).orElseThrow();
-        assertThat(token.getUsedAt()).isEqualTo(NOW);
+        assertThat(repository.findById(id).orElseThrow().getUsedAt()).isEqualTo(NOW);
     }
 
     @Test
-    void markAllUnusedAsUsedOnlyTouchesThatUsersOpenTokens() {
+    void markAllUnusedAsUsedOnlyTouchesThatUsersOpenCodes() {
         Long userId = insertUser("couple@example.com");
         Long otherUserId = insertUser("other@example.com");
-        EmailVerificationToken alreadyUsed = newToken(userId, hash('a'));
+        EmailVerificationToken alreadyUsed = newCode(userId, hash('a'));
         alreadyUsed.setUsedAt(NOW.minusSeconds(60));
-        repository.saveAndFlush(alreadyUsed);
-        repository.saveAndFlush(newToken(userId, hash('b')));
-        repository.saveAndFlush(newToken(userId, hash('c')));
-        repository.saveAndFlush(newToken(otherUserId, hash('d')));
+        Long usedId = repository.saveAndFlush(alreadyUsed).getId();
+        Long openId1 = repository.saveAndFlush(newCode(userId, hash('b'))).getId();
+        Long openId2 = repository.saveAndFlush(newCode(userId, hash('c'))).getId();
+        Long otherId = repository.saveAndFlush(newCode(otherUserId, hash('d'))).getId();
 
         assertThat(repository.markAllUnusedAsUsed(userId, NOW)).isEqualTo(2);
 
-        // The old used_at isn't overwritten, and the other user's link stays open
-        assertThat(repository.findByTokenHash(hash('a')).orElseThrow().getUsedAt()).isEqualTo(NOW.minusSeconds(60));
-        assertThat(repository.findByTokenHash(hash('b')).orElseThrow().getUsedAt()).isEqualTo(NOW);
-        assertThat(repository.findByTokenHash(hash('c')).orElseThrow().getUsedAt()).isEqualTo(NOW);
-        assertThat(repository.findByTokenHash(hash('d')).orElseThrow().isUsed()).isFalse();
+        // The old used_at isn't overwritten, and the other user's code stays open
+        assertThat(repository.findById(usedId).orElseThrow().getUsedAt()).isEqualTo(NOW.minusSeconds(60));
+        assertThat(repository.findById(openId1).orElseThrow().getUsedAt()).isEqualTo(NOW);
+        assertThat(repository.findById(openId2).orElseThrow().getUsedAt()).isEqualTo(NOW);
+        assertThat(repository.findById(otherId).orElseThrow().isUsed()).isFalse();
     }
 
     @Test
-    void deletingTheUserDeletesTheirTokens() {
+    void deletingTheUserDeletesTheirCodes() {
         Long userId = insertUser("couple@example.com");
-        repository.saveAndFlush(newToken(userId, hash('a')));
+        Long id = repository.saveAndFlush(newCode(userId, hash('a'))).getId();
 
         entityManager.getEntityManager().createNativeQuery("DELETE FROM users WHERE id = :id")
                 .setParameter("id", userId)
                 .executeUpdate();
         entityManager.clear();
 
-        assertThat(repository.findByTokenHash(hash('a'))).isEmpty();
+        assertThat(repository.findById(id)).isEmpty();
     }
 
     @Test
     void isExpiredAtAndAfterExpiry() {
-        EmailVerificationToken token = newToken(1L, hash('a'));
-        Instant expiresAt = token.getExpiresAt();
+        EmailVerificationToken code = newCode(1L, hash('a'));
+        Instant expiresAt = code.getExpiresAt();
 
-        assertThat(token.isExpired(expiresAt.minusSeconds(1))).isFalse();
-        assertThat(token.isExpired(expiresAt)).isTrue();
-        assertThat(token.isExpired(expiresAt.plusSeconds(1))).isTrue();
+        assertThat(code.isExpired(expiresAt.minusSeconds(1))).isFalse();
+        assertThat(code.isExpired(expiresAt)).isTrue();
+        assertThat(code.isExpired(expiresAt.plusSeconds(1))).isTrue();
+    }
+
+    @Test
+    void isLockedFromTheMaxAttempts() {
+        EmailVerificationToken code = newCode(1L, hash('a'));
+
+        code.setAttempts(MAX_ATTEMPTS - 1);
+        assertThat(code.isLocked(MAX_ATTEMPTS)).isFalse();
+        code.setAttempts(MAX_ATTEMPTS);
+        assertThat(code.isLocked(MAX_ATTEMPTS)).isTrue();
     }
 
     // Plain SQL, so this test doesn't need the user module's entity
@@ -142,12 +221,12 @@ class EmailVerificationTokenRepositoryTest {
                 .getSingleResult()).longValue();
     }
 
-    private static EmailVerificationToken newToken(Long userId, String tokenHash) {
-        EmailVerificationToken token = new EmailVerificationToken();
-        token.setUserId(userId);
-        token.setTokenHash(tokenHash);
-        token.setExpiresAt(NOW.plus(Duration.ofHours(24)));
-        return token;
+    private static EmailVerificationToken newCode(Long userId, String codeHash) {
+        EmailVerificationToken code = new EmailVerificationToken();
+        code.setUserId(userId);
+        code.setCodeHash(codeHash);
+        code.setExpiresAt(NOW.plus(Duration.ofMinutes(10)));
+        return code;
     }
 
     // Fake 64-character hash, e.g. "aaaa...a"

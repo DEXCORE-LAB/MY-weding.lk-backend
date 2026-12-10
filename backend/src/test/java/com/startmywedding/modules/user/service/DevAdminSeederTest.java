@@ -65,6 +65,6 @@ class DevAdminSeederTest {
 
     private static UserResponse admin(Long id) {
         return new UserResponse(id, EMAIL, Role.ADMIN, "Dev Admin", null, "ACTIVE", false,
-                Instant.parse("2026-12-03T10:00:00Z"));
+                Instant.parse("2026-12-03T10:00:00Z"), null);
     }
 }

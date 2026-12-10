@@ -5,6 +5,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.CookieValue;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -13,15 +14,19 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.startmywedding.common.config.OpenApiConfig;
+import com.startmywedding.common.exception.ForbiddenException;
+import com.startmywedding.common.response.ErrorResponse;
 import com.startmywedding.common.security.AuthenticatedUser;
 import com.startmywedding.common.security.Role;
 import com.startmywedding.modules.auth.dto.request.ForgotPasswordRequest;
 import com.startmywedding.modules.auth.dto.request.LoginRequest;
 import com.startmywedding.modules.auth.dto.request.RegisterRequest;
+import com.startmywedding.modules.auth.dto.request.ResendVerificationRequest;
 import com.startmywedding.modules.auth.dto.request.ResetPasswordRequest;
 import com.startmywedding.modules.auth.dto.request.VerifyEmailRequest;
 import com.startmywedding.modules.auth.dto.response.AccessTokenResponse;
 import com.startmywedding.modules.auth.dto.response.LoginResponse;
+import com.startmywedding.modules.auth.dto.response.VerifyEmailResponse;
 import com.startmywedding.modules.auth.service.AuthService;
 import com.startmywedding.modules.auth.service.RefreshTokenCookies;
 import com.startmywedding.modules.user.dto.response.UserResponse;
@@ -29,6 +34,7 @@ import com.startmywedding.modules.user.dto.response.UserResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 
 @Tag(name = "Auth", description = "Register, login, refresh and logout")
@@ -51,14 +57,16 @@ public class AuthController {
         return authService.register(request, Role.COUPLE);
     }
 
-    @Operation(summary = "Register a vendor account (user only, the vendor profile comes later)")
+    @Operation(summary = "Register a vendor account (user only, the vendor profile comes later). "
+            + "Same email again re-applies unless approved (409) or under review (409); 429 within 60s of the last code")
     @PostMapping("/register/vendor")
     @ResponseStatus(HttpStatus.CREATED)
     public UserResponse registerVendor(@Valid @RequestBody RegisterRequest request) {
         return authService.register(request, Role.VENDOR);
     }
 
-    @Operation(summary = "Log in; the refresh token is set as an httpOnly cookie")
+    @Operation(summary = "Log in; the refresh token is set as an httpOnly cookie. "
+            + "403 with a code for a vendor that isn't approved yet")
     @PostMapping("/login")
     public ResponseEntity<LoginResponse> login(@Valid @RequestBody LoginRequest request) {
         AuthService.LoginResult result = authService.login(request);
@@ -101,19 +109,33 @@ public class AuthController {
         authService.resetPassword(request.token(), request.newPassword());
     }
 
-    @Operation(summary = "Verify the email with the token from the email; 204 also if it was already verified")
+    @Operation(summary = "Verify the email with the 6-digit code from the email. 204 (also if already verified); "
+            + "a vendor gets 200 {applicationToken, expiresIn} for the application form")
     @PostMapping("/verify-email")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void verifyEmail(@Valid @RequestBody VerifyEmailRequest request) {
-        authService.verifyEmail(request.token());
+    public ResponseEntity<VerifyEmailResponse> verifyEmail(@Valid @RequestBody VerifyEmailRequest request) {
+        return authService.verifyEmail(request.email(), request.code())
+                .map(ResponseEntity::ok)
+                .orElseGet(() -> ResponseEntity.noContent().build());
     }
 
-    @Operation(summary = "Email a new verification link to the logged-in user (nothing if already verified)")
-    @SecurityRequirement(name = OpenApiConfig.BEARER_AUTH)
+    @Operation(summary = "Email a new 6-digit code. Always 204 (also for unknown or verified emails); "
+            + "429 + Retry-After within 60 seconds of the last code")
     @PostMapping("/resend-verification")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void resendVerification(@AuthenticationPrincipal AuthenticatedUser user) {
-        authService.resendVerification(user.id());
+    public void resendVerification(@Valid @RequestBody ResendVerificationRequest request) {
+        authService.resendVerification(request.email());
+    }
+
+    /**
+     * Any 403 from these endpoints (disabled account, vendor not approved) also deletes the refresh cookie,
+     * so a refused session can't be retried with it. Same JSON as GlobalExceptionHandler, plus the cookie.
+     */
+    @ExceptionHandler(ForbiddenException.class)
+    public ResponseEntity<ErrorResponse> handleForbidden(ForbiddenException ex, HttpServletRequest request) {
+        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                .header(HttpHeaders.SET_COOKIE, refreshTokenCookies.clear().toString())
+                .body(ErrorResponse.withCode(HttpStatus.FORBIDDEN, ex.getMessage(), request.getRequestURI(),
+                        ex.getCode()));
     }
 
     @Operation(summary = "The logged-in user")

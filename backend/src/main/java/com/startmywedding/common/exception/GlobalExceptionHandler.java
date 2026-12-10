@@ -58,12 +58,23 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(DuplicateResourceException.class)
     public ResponseEntity<ErrorResponse> handleDuplicate(DuplicateResourceException ex, HttpServletRequest request) {
-        return build(HttpStatus.CONFLICT, ex.getMessage(), request);
+        return withCode(HttpStatus.CONFLICT, ex.getMessage(), request, ex.getCode());
     }
 
     @ExceptionHandler(BadRequestException.class)
     public ResponseEntity<ErrorResponse> handleBadRequest(BadRequestException ex, HttpServletRequest request) {
-        return build(HttpStatus.BAD_REQUEST, ex.getMessage(), request);
+        return withCode(HttpStatus.BAD_REQUEST, ex.getMessage(), request, ex.getCode());
+    }
+
+    // 429 + Retry-After (seconds). CorsConfig exposes the header so the frontend can read it.
+    @ExceptionHandler(TooManyRequestsException.class)
+    public ResponseEntity<ErrorResponse> handleTooManyRequests(TooManyRequestsException ex,
+            HttpServletRequest request) {
+        log.debug("Too many requests on {}", request.getRequestURI());
+        HttpStatus status = HttpStatus.TOO_MANY_REQUESTS;
+        return ResponseEntity.status(status)
+                .header(HttpHeaders.RETRY_AFTER, String.valueOf(ex.getRetryAfterSeconds()))
+                .body(ErrorResponse.withCode(status, ex.getMessage(), request.getRequestURI(), ex.getCode()));
     }
 
     @ExceptionHandler(UnauthorizedException.class)
@@ -75,7 +86,9 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(ForbiddenException.class)
     public ResponseEntity<ErrorResponse> handleForbidden(ForbiddenException ex, HttpServletRequest request) {
         log.debug("Forbidden on {}: {}", request.getRequestURI(), ex.getMessage());
-        return build(HttpStatus.FORBIDDEN, ex.getMessage(), request);
+        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                .body(ErrorResponse.withCode(HttpStatus.FORBIDDEN, ex.getMessage(), request.getRequestURI(),
+                        ex.getCode()));
     }
 
     // ---- Validation ----
@@ -241,6 +254,12 @@ public class GlobalExceptionHandler {
     }
 
     // ---- Helpers ----
+
+    // Same as build, plus an optional machine-readable code (null = left out)
+    private ResponseEntity<ErrorResponse> withCode(HttpStatus status, String message, HttpServletRequest request,
+            String code) {
+        return ResponseEntity.status(status).body(ErrorResponse.withCode(status, message, request.getRequestURI(), code));
+    }
 
     private ResponseEntity<ErrorResponse> build(HttpStatus status, String message, HttpServletRequest request) {
         return build(status, message, request, null);

@@ -89,6 +89,44 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    void tooManyRequestsReturns429WithRetryAfter() throws Exception {
+        mockMvc.perform(get("/api/v1/test/too-many").header(HttpHeaders.AUTHORIZATION, coupleToken()))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(header().string(HttpHeaders.RETRY_AFTER, "42"))
+                .andExpect(jsonPath("$.status").value(429))
+                .andExpect(jsonPath("$.error").value("Too Many Requests"))
+                .andExpect(jsonPath("$.message").value("Please wait 42 seconds"))
+                .andExpect(jsonPath("$.path").value("/api/v1/test/too-many"))
+                .andExpect(jsonPath("$.fieldErrors").doesNotExist())
+                .andExpect(jsonPath("$.code").doesNotExist());
+    }
+
+    @Test
+    void tooManyRequestsWithACodeKeepsRetryAfter() throws Exception {
+        mockMvc.perform(get("/api/v1/test/too-many-code").header(HttpHeaders.AUTHORIZATION, coupleToken()))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(header().string(HttpHeaders.RETRY_AFTER, "42"))
+                .andExpect(jsonPath("$.code").value("RESEND_COOLDOWN"));
+    }
+
+    @Test
+    void duplicateWithACodeSendsTheCode() throws Exception {
+        mockMvc.perform(get("/api/v1/test/duplicate-code").header(HttpHeaders.AUTHORIZATION, coupleToken()))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value("Your application is already under review."))
+                .andExpect(jsonPath("$.code").value("VENDOR_APPLICATION_UNDER_REVIEW"));
+    }
+
+    @Test
+    void badRequestWithACodeSendsTheCode() throws Exception {
+        mockMvc.perform(get("/api/v1/test/bad-request-code").header(HttpHeaders.AUTHORIZATION, coupleToken()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Invalid or expired code"))
+                .andExpect(jsonPath("$.code").value("VERIFICATION_CODE_INVALID"))
+                .andExpect(jsonPath("$.fieldErrors").doesNotExist());
+    }
+
+    @Test
     void duplicateReturns409WithoutFieldErrors() throws Exception {
         mockMvc.perform(get("/api/v1/test/duplicate").header(HttpHeaders.AUTHORIZATION, coupleToken()))
                 .andExpect(status().isConflict())
@@ -103,6 +141,30 @@ class GlobalExceptionHandlerTest {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.message").value("The request conflicts with existing data"))
                 .andExpect(content().string(not(containsString("uk_users_email"))));
+    }
+
+    @Test
+    void forbiddenWithACodeSendsTheCode() throws Exception {
+        mockMvc.perform(get("/api/v1/test/forbidden-code").header(HttpHeaders.AUTHORIZATION, coupleToken()))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error").value("Forbidden"))
+                .andExpect(jsonPath("$.message").value("Your application is under review."))
+                .andExpect(jsonPath("$.code").value("VENDOR_PENDING_REVIEW"))
+                .andExpect(jsonPath("$.fieldErrors").doesNotExist());
+    }
+
+    @Test
+    void forbiddenWithoutACodeLeavesTheKeyOut() throws Exception {
+        mockMvc.perform(get("/api/v1/test/forbidden").header(HttpHeaders.AUTHORIZATION, coupleToken()))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.message").value("Account is disabled"))
+                .andExpect(jsonPath("$.code").doesNotExist());
+    }
+
+    @Test
+    void otherErrorsHaveNoCode() throws Exception {
+        mockMvc.perform(get("/api/v1/test/duplicate").header(HttpHeaders.AUTHORIZATION, coupleToken()))
+                .andExpect(jsonPath("$.code").doesNotExist());
     }
 
     @Test
@@ -283,6 +345,27 @@ class GlobalExceptionHandlerTest {
             throw new ResourceNotFoundException("Vendor not found");
         }
 
+        @GetMapping("/api/v1/test/too-many")
+        String tooMany() {
+            throw new TooManyRequestsException("Please wait 42 seconds", 42);
+        }
+
+        @GetMapping("/api/v1/test/too-many-code")
+        String tooManyWithCode() {
+            throw new TooManyRequestsException("Please wait 42 seconds", 42, "RESEND_COOLDOWN");
+        }
+
+        @GetMapping("/api/v1/test/duplicate-code")
+        String duplicateWithCode() {
+            throw new DuplicateResourceException("Your application is already under review.",
+                    "VENDOR_APPLICATION_UNDER_REVIEW");
+        }
+
+        @GetMapping("/api/v1/test/bad-request-code")
+        String badRequestWithCode() {
+            throw new BadRequestException("Invalid or expired code", "VERIFICATION_CODE_INVALID");
+        }
+
         @GetMapping("/api/v1/test/duplicate")
         String duplicate() {
             throw new DuplicateResourceException("Email already in use");
@@ -291,6 +374,16 @@ class GlobalExceptionHandlerTest {
         @GetMapping("/api/v1/test/data-integrity")
         String dataIntegrity() {
             throw new DataIntegrityViolationException("Duplicate entry for key 'uk_users_email'");
+        }
+
+        @GetMapping("/api/v1/test/forbidden-code")
+        String forbiddenWithCode() {
+            throw new ForbiddenException("Your application is under review.", "VENDOR_PENDING_REVIEW");
+        }
+
+        @GetMapping("/api/v1/test/forbidden")
+        String forbidden() {
+            throw new ForbiddenException("Account is disabled");
         }
 
         @GetMapping("/api/v1/test/bad-request")

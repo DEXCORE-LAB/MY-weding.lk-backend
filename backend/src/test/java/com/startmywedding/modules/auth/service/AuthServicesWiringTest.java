@@ -15,6 +15,8 @@ import com.startmywedding.modules.auth.config.AuthProperties;
 import com.startmywedding.modules.auth.repository.EmailVerificationTokenRepository;
 import com.startmywedding.modules.auth.repository.PasswordResetTokenRepository;
 import com.startmywedding.modules.auth.repository.RefreshTokenRepository;
+import com.startmywedding.modules.auth.repository.VendorApplicationTokenRepository;
+import com.startmywedding.modules.user.service.UserService;
 
 /**
  * Lets real Spring build the token services, like at app start. Unit tests use `new`, so they
@@ -23,7 +25,9 @@ import com.startmywedding.modules.auth.repository.RefreshTokenRepository;
 class AuthServicesWiringTest {
 
     private static final AuthProperties PROPERTIES = new AuthProperties(Duration.ofDays(7), false,
-            Duration.ofMinutes(30), Duration.ofHours(24));
+            Duration.ofMinutes(30), Duration.ofMinutes(10), 5,
+            Duration.ofSeconds(60), "dGVzdC1vbmx5LWVtYWlsLWNvZGUtc2VjcmV0LW5ldmVyLXVzZS1pbi1yZWFsLWFwcHMtMDEyMw==",
+            Duration.ofMinutes(60));
 
     @Test
     void springCanBuildTheTokenServices() {
@@ -33,12 +37,18 @@ class AuthServicesWiringTest {
             context.registerBean(PasswordResetTokenRepository.class, () -> mock(PasswordResetTokenRepository.class));
             context.registerBean(EmailVerificationTokenRepository.class,
                     () -> mock(EmailVerificationTokenRepository.class));
-            context.register(RefreshTokenService.class, PasswordResetService.class, EmailVerificationService.class);
+            // EmailVerificationService marks the user verified (SMW-89)
+            context.registerBean(UserService.class, () -> mock(UserService.class));
+            context.registerBean(VendorApplicationTokenRepository.class,
+                    () -> mock(VendorApplicationTokenRepository.class));
+            context.register(RefreshTokenService.class, PasswordResetService.class, EmailVerificationService.class,
+                    VendorApplicationTokenService.class);
             context.refresh();
 
             assertThat(context.getBean(RefreshTokenService.class)).isNotNull();
             assertThat(context.getBean(PasswordResetService.class)).isNotNull();
             assertThat(context.getBean(EmailVerificationService.class)).isNotNull();
+            assertThat(context.getBean(VendorApplicationTokenService.class)).isNotNull();
         }
     }
 
