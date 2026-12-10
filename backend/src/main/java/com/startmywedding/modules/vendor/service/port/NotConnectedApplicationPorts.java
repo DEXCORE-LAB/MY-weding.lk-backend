@@ -5,26 +5,11 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.web.multipart.MultipartFile;
 
 /**
- * TEMPORARY (SMW-96): placeholder ports so the app starts before the real adapters exist.
- * Step 5a replaces the gateway bean with the adapter to LP's code; step 5b deletes this class.
+ * TEMPORARY (SMW-96): placeholder proof storage so the app starts before KL's private upload (SMW-91) exists.
+ * The gateway is real since step 5a (AuthVendorApplicantGateway); step 5b deletes this class.
  */
 @Configuration
 public class NotConnectedApplicationPorts {
-
-    @Bean
-    VendorApplicantGateway notConnectedApplicantGateway() {
-        return new VendorApplicantGateway() {
-            @Override
-            public Long requireApplicant(String token) {
-                throw new IllegalStateException("Vendor applicant gateway is not connected yet");
-            }
-
-            @Override
-            public Long submitApplication(String token) {
-                throw new IllegalStateException("Vendor applicant gateway is not connected yet");
-            }
-        };
-    }
 
     @Bean
     ApplicationProofStorage notConnectedProofStorage() {
