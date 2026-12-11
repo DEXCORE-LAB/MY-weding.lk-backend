@@ -195,8 +195,8 @@ public class GlobalExceptionHandler {
 
     // ---- File uploads ----
 
-    // Over a size limit. KL's FileTooLargeException (SMW-91) joins this list: whoever merges second adds it.
-    @ExceptionHandler({ MaxUploadSizeExceededException.class })
+    // 413 for too-large uploads and FileTooLargeException
+    @ExceptionHandler({ MaxUploadSizeExceededException.class, FileTooLargeException.class })
     public ResponseEntity<ErrorResponse> handleMaxUploadSize(Exception ex, HttpServletRequest request) {
         log.debug("Upload too large on {}", request.getRequestURI());
         return withCode(HttpStatus.CONTENT_TOO_LARGE, "File is too large", request, FILE_TOO_LARGE);

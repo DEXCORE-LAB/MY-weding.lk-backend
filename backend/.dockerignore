@@ -4,6 +4,7 @@ target/
 .git/
 .env
 uploads/
+private-documents/
 *.iml
 *.log
 HELP.md
