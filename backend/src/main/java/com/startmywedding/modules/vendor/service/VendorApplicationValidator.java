@@ -6,6 +6,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.multipart.MultipartFile;
 
 import com.startmywedding.common.exception.DuplicateResourceException;
+import com.startmywedding.common.exception.FileTooLargeException;
 import com.startmywedding.modules.vendor.dto.request.VendorApplicationRequest;
 import com.startmywedding.modules.vendor.entity.VendorStatus;
 import com.startmywedding.modules.vendor.repository.VendorRepository;
@@ -22,6 +23,9 @@ import jakarta.validation.Validator;
 public class VendorApplicationValidator {
 
     static final String NOT_ALLOWED = "You already have an application or vendor profile";
+    // Same as Spring's "10MB" multipart limit
+    static final long MAX_PROOF_BYTES = 10L * 1024 * 1024;
+    static final String PROOF_TOO_LARGE = "Proof PDF is over 10MB";
 
     private final Validator validator;
     private final VendorRepository vendorRepository;
@@ -43,6 +47,10 @@ public class VendorApplicationValidator {
 
     // All field and proof rules at once, so the form can show every error together
     public ApplicationSubmission validate(VendorApplicationRequest data, MultipartFile proof) {
+        // Too big comes first (413), before we read any bytes for the PDF check
+        if (proof != null && proof.getSize() > MAX_PROOF_BYTES) {
+            throw new FileTooLargeException(PROOF_TOO_LARGE);
+        }
         ApplicationSubmission submission = new ApplicationSubmission(data, proof);
         Set<ConstraintViolation<ApplicationSubmission>> violations = validator.validate(submission);
         if (!violations.isEmpty()) {

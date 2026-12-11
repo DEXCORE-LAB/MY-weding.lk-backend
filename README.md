@@ -121,10 +121,11 @@ Public, no login: the vendor sends the `applicationToken` from `/auth/verify-ema
   (code, e.g. `COLOMBO`), optional `description` and `socialLink` (https only). Send it as a
   `Blob` with type `application/json`, not as a plain text field.
 - `proof`: optional PDF, max 10 MB. Leave the part out when no file is chosen.
-- A PDF or a `socialLink` is required. Proof problems come back as `fieldErrors` on `proof`.
-<!-- TODO(SMW-91): remove the next line when PDF upload is connected -->
-- Until private document storage (SMW-91) is connected, a PDF gives 400 on `proof`
-  ("Document upload isn't available yet – please add a social media link."). Send a social link instead.
+- A PDF or a `socialLink` is required. Proof problems come back as `fieldErrors` on `proof`;
+  a PDF over 10 MB gets 413 `FILE_TOO_LARGE`.
+- The PDF is checked by its content (`%PDF-`), then stored in private document storage: it never
+  gets a URL, and only its key is saved. An application with a PDF marks the vendor as
+  `verified_document`.
 
 Success is `201 {"applicationId": 12, "status": "PENDING"}`.
 
