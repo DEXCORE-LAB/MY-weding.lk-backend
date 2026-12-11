@@ -22,6 +22,7 @@ import org.mockito.InOrder;
 import org.springframework.mock.web.MockMultipartFile;
 
 import com.startmywedding.common.exception.DuplicateResourceException;
+import com.startmywedding.common.exception.FileTooLargeException;
 import com.startmywedding.common.exception.UnauthorizedException;
 import com.startmywedding.modules.vendor.dto.request.VendorApplicationRequest;
 import com.startmywedding.modules.vendor.dto.response.VendorApplicationResponse;
@@ -128,6 +129,17 @@ class VendorApplicationSubmitServiceTest {
         assertThatThrownBy(() -> service.submit(TOKEN, request, pdf))
                 .isInstanceOf(ConstraintViolationException.class);
         verifyNoInteractions(storage, writer);
+    }
+
+    @Test
+    void tooLargeFileStopsBeforeUploadAndTokenUse() {
+        FileTooLargeException tooLarge = new FileTooLargeException("Proof PDF is over 10MB");
+        when(validator.validate(any(), any())).thenThrow(tooLarge);
+
+        assertThatThrownBy(() -> service.submit(TOKEN, request, pdf)).isSameAs(tooLarge);
+        // The writer is where submitApplication runs, so the token stays open
+        verifyNoInteractions(storage, writer);
+        verify(gateway, never()).submitApplication(anyString());
     }
 
     @Test

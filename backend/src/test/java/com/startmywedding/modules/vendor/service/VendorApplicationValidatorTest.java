@@ -24,6 +24,7 @@ import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.web.multipart.MultipartFile;
 
 import com.startmywedding.common.exception.DuplicateResourceException;
+import com.startmywedding.common.exception.FileTooLargeException;
 import com.startmywedding.common.exception.GlobalExceptionHandler;
 import com.startmywedding.common.response.ErrorResponse;
 import com.startmywedding.modules.vendor.dto.request.VendorApplicationRequest;
@@ -242,6 +243,27 @@ class VendorApplicationValidatorTest {
         assertErrors(request(), empty, "proof", ValidApplicationValidator.EMPTY_PDF);
     }
 
+    // ---- Size (413) ----
+
+    @Test
+    void fileOverTenMegabytesIsTooLarge() {
+        assertThatThrownBy(() -> applicationValidator.validate(request(), pdfOfSize(10L * 1024 * 1024 + 1)))
+                .isInstanceOf(FileTooLargeException.class)
+                .hasMessage(VendorApplicationValidator.PROOF_TOO_LARGE);
+    }
+
+    @Test
+    void fileOfExactlyTenMegabytesIsValid() {
+        assertValid(request(), pdfOfSize(10L * 1024 * 1024));
+    }
+
+    @Test
+    void tooLargeComesBeforeFieldErrors() {
+        VendorApplicationRequest broken = new VendorApplicationRequest("", "abc", "SPACESHIP", "MARS", null, null);
+        assertThatThrownBy(() -> applicationValidator.validate(broken, pdfOfSize(11L * 1024 * 1024)))
+                .isInstanceOf(FileTooLargeException.class);
+    }
+
     @Test
     void allErrorsAreReportedTogether() {
         VendorApplicationRequest r = new VendorApplicationRequest("", "abc", "SPACESHIP", "MARS", null, null);
@@ -331,6 +353,16 @@ class VendorApplicationValidatorTest {
 
     private static MockMultipartFile pdf() {
         return new MockMultipartFile("proof", "proof.pdf", "application/pdf", PdfSignatureTest.PDF_BYTES);
+    }
+
+    // Real PDF bytes but a reported size, so the test doesn't need 10MB of memory
+    private static MockMultipartFile pdfOfSize(long size) {
+        return new MockMultipartFile("proof", "proof.pdf", "application/pdf", PdfSignatureTest.PDF_BYTES) {
+            @Override
+            public long getSize() {
+                return size;
+            }
+        };
     }
 
     private static VendorCategory category(String code, boolean active) {
