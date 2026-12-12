@@ -2,6 +2,8 @@ package com.startmywedding.modules.vendor.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 import java.time.Instant;
 
@@ -13,8 +15,10 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.core.io.ByteArrayResource;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.mysql.MySQLContainer;
@@ -23,6 +27,7 @@ import com.startmywedding.common.config.JpaConfig;
 import com.startmywedding.common.exception.ResourceNotFoundException;
 import com.startmywedding.common.response.PageResponse;
 import com.startmywedding.common.security.Role;
+import com.startmywedding.common.storage.StoredDocument;
 import com.startmywedding.modules.user.service.UserService;
 import com.startmywedding.modules.vendor.dto.response.ApplicationDetailResponse;
 import com.startmywedding.modules.vendor.dto.response.ApplicationSummaryResponse;
@@ -35,6 +40,7 @@ import com.startmywedding.modules.vendor.entity.VendorApplicationStatus;
 import com.startmywedding.modules.vendor.repository.VendorApplicationRepository;
 import com.startmywedding.modules.vendor.repository.VendorCategoryRepository;
 import com.startmywedding.modules.vendor.repository.VendorRepository;
+import com.startmywedding.modules.vendor.service.port.ApplicationProofStorage;
 
 import jakarta.persistence.EntityManager;
 
@@ -79,6 +85,9 @@ class VendorApplicationReviewServiceDbTest {
 
     @Autowired
     private EntityManager entityManager;
+
+    @MockitoBean
+    private ApplicationProofStorage proofStorage;
 
     @Test
     void listFiltersByStatusNewestFirst() {
@@ -166,6 +175,29 @@ class VendorApplicationReviewServiceDbTest {
         assertThatThrownBy(() -> reviewService.getDetail(999_999L))
                 .isInstanceOf(ResourceNotFoundException.class)
                 .hasMessage("Application not found");
+    }
+
+    @Test
+    void proofIsLoadedWithTheSavedKey() {
+        Long id = application(vendor("Alpha"), DAY_1, VendorApplicationStatus.PENDING, "key-1", null);
+        StoredDocument document = new StoredDocument(new ByteArrayResource(new byte[] { 1 }), "application/pdf", 1,
+                "proof.pdf");
+        when(proofStorage.load("key-1")).thenReturn(document);
+
+        assertThat(reviewService.loadProof(id)).isSameAs(document);
+    }
+
+    @Test
+    void noProofOrUnknownApplicationIsNotFound() {
+        Long linkOnly = application(vendor("Alpha"), DAY_1, VendorApplicationStatus.PENDING, null, "https://a.lk");
+
+        assertThatThrownBy(() -> reviewService.loadProof(linkOnly))
+                .isInstanceOf(ResourceNotFoundException.class)
+                .hasMessage("This application has no PDF");
+        assertThatThrownBy(() -> reviewService.loadProof(999_999L))
+                .isInstanceOf(ResourceNotFoundException.class)
+                .hasMessage("Application not found");
+        verifyNoInteractions(proofStorage);
     }
 
     // ---- Helpers ----

@@ -7,9 +7,12 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
 
@@ -20,7 +23,9 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.core.io.ByteArrayResource;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
@@ -31,6 +36,7 @@ import com.startmywedding.common.security.JwtService;
 import com.startmywedding.common.security.Role;
 import com.startmywedding.common.security.SecurityConfig;
 import com.startmywedding.common.security.SecurityErrorHandler;
+import com.startmywedding.common.storage.StoredDocument;
 import com.startmywedding.modules.vendor.dto.response.ApplicationDetailResponse;
 import com.startmywedding.modules.vendor.dto.response.ApplicationSummaryResponse;
 import com.startmywedding.modules.vendor.dto.response.CategorySummary;
@@ -62,7 +68,7 @@ class AdminVendorApplicationControllerTest {
     // ---- Who may use it ----
 
     @ParameterizedTest
-    @ValueSource(strings = { URL, URL + "/12" })
+    @ValueSource(strings = { URL, URL + "/12", URL + "/12/proof" })
     void anonymousGets401(String url) throws Exception {
         mockMvc.perform(get(url)).andExpect(status().isUnauthorized());
         verifyNoInteractions(reviewService);
@@ -71,7 +77,7 @@ class AdminVendorApplicationControllerTest {
     @ParameterizedTest
     @EnumSource(value = Role.class, names = { "COUPLE", "VENDOR" })
     void otherRolesGet403(Role role) throws Exception {
-        for (String url : List.of(URL, URL + "/12")) {
+        for (String url : List.of(URL, URL + "/12", URL + "/12/proof")) {
             mockMvc.perform(get(url).header(HttpHeaders.AUTHORIZATION, bearer(role)))
                     .andExpect(status().isForbidden());
         }
@@ -140,6 +146,38 @@ class AdminVendorApplicationControllerTest {
         mockMvc.perform(get(URL + "/99").header(HttpHeaders.AUTHORIZATION, bearer(Role.ADMIN)))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.message").value("Application not found"));
+    }
+
+    // ---- Proof PDF ----
+
+    @Test
+    void adminGetsThePdfInline() throws Exception {
+        byte[] pdf = "%PDF-1.7 test".getBytes(StandardCharsets.US_ASCII);
+        // A nasty original name and a wrong saved type must not reach the response
+        when(reviewService.loadProof(12L)).thenReturn(new StoredDocument(new ByteArrayResource(pdf), "text/html",
+                pdf.length, "evil\"\r\nX-Bad: 1.html"));
+
+        mockMvc.perform(get(URL + "/12/proof").header(HttpHeaders.AUTHORIZATION, bearer(Role.ADMIN)))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType(MediaType.APPLICATION_PDF))
+                .andExpect(content().bytes(pdf))
+                .andExpect(header().longValue(HttpHeaders.CONTENT_LENGTH, pdf.length))
+                .andExpect(header().string(HttpHeaders.CONTENT_DISPOSITION,
+                        "inline; filename=\"vendor-application-12-proof.pdf\""))
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+                .andExpect(header().string("X-Content-Type-Options", "nosniff"));
+    }
+
+    // Swagger UI sends Accept: application/pdf, and the error must still be our JSON
+    @ParameterizedTest
+    @ValueSource(strings = { "*/*", "application/pdf" })
+    void missingPdfGets404Json(String accept) throws Exception {
+        when(reviewService.loadProof(12L)).thenThrow(new ResourceNotFoundException("This application has no PDF"));
+
+        mockMvc.perform(get(URL + "/12/proof").header(HttpHeaders.ACCEPT, accept)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(Role.ADMIN)))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.message").value("This application has no PDF"));
     }
 
     private String bearer(Role role) {

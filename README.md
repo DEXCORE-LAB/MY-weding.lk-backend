@@ -138,6 +138,9 @@ Needs an `ADMIN` access token: 401 without a login, 403 for other roles.
   default 20).
 - GET `/api/v1/admin/vendor-applications/{id}` returns one application with the vendor's details and
   `previousApplications`. 404 if it doesn't exist.
+- GET `/api/v1/admin/vendor-applications/{id}/proof` streams the PDF (`application/pdf`, inline).
+  404 if the application is unknown, has no PDF, or the file is missing. A plain link or
+  `<iframe src>` can't send the token and gets 401: use `fetch` with the token, then open a blob URL.
 - `hasProof` says whether a PDF was sent. The storage key is never in a response.
 - `rejectionReasons` are codes: `DOCUMENT_UNCLEAR`, `DOCUMENT_INVALID`, `SOCIAL_LINK_NOT_BUSINESS`,
   `DETAILS_MISMATCH`, `OTHER`.

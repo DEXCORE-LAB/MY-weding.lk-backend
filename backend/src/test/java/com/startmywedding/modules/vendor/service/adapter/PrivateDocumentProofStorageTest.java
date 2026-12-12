@@ -20,9 +20,11 @@ import java.nio.charset.StandardCharsets;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.core.io.ByteArrayResource;
 import org.springframework.web.multipart.MultipartFile;
 
 import com.startmywedding.common.storage.PrivateDocumentStorage;
+import com.startmywedding.common.storage.StoredDocument;
 
 // KL's storage mocked: what we pass in, what comes back, and that the stream always gets closed
 class PrivateDocumentProofStorageTest {
@@ -81,6 +83,15 @@ class PrivateDocumentProofStorageTest {
                 .isInstanceOf(UncheckedIOException.class)
                 .hasCause(cause);
         verify(documents, never()).save(any(InputStream.class), anyString(), anyString());
+    }
+
+    @Test
+    void loadIsPassedOn() {
+        StoredDocument document = new StoredDocument(new ByteArrayResource(PDF), "application/pdf", PDF.length,
+                "business-registration.pdf");
+        when(documents.load(KEY)).thenReturn(document);
+
+        assertThat(storage.load(KEY)).isSameAs(document);
     }
 
     @Test

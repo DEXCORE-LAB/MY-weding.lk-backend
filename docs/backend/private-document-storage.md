@@ -68,7 +68,7 @@ public class PrivateProofStorage implements ApplicationProofStorage {
 - If saving your row fails after the file was saved, call `delete(key)` so no orphan file is left.
 - When you delete the row, delete the file afterwards (same as the public storage).
 
-### Streaming a document to an admin (e.g. LP's review endpoint, later)
+### Streaming a document to an admin
 
 ```java
 @GetMapping("/api/v1/admin/vendor-applications/{id}/proof")
@@ -87,7 +87,8 @@ public ResponseEntity<Resource> proof(@PathVariable Long id) {
 }
 ```
 
-(Example only. No such endpoint exists yet.)
+(Example only. The real endpoint is `AdminVendorApplicationController.proof`, SMW-105. It always sends
+`application/pdf`, shows the file inline and uses a generated name instead of the original one.)
 
 - `/api/v1/admin/**` is ADMIN-only in `SecurityConfig`. Any other endpoint must check access itself.
 - **Who closes the stream:** returning the `Resource` lets Spring open it, send it in small pieces and

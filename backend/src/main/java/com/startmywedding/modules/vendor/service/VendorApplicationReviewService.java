@@ -14,6 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.startmywedding.common.exception.ResourceNotFoundException;
 import com.startmywedding.common.response.PageResponse;
+import com.startmywedding.common.storage.StoredDocument;
 import com.startmywedding.modules.user.service.UserService;
 import com.startmywedding.modules.vendor.dto.response.ApplicationDetailResponse;
 import com.startmywedding.modules.vendor.dto.response.ApplicationSummaryResponse;
@@ -25,6 +26,7 @@ import com.startmywedding.modules.vendor.entity.VendorApplicationStatus;
 import com.startmywedding.modules.vendor.mapper.VendorMapper;
 import com.startmywedding.modules.vendor.repository.VendorApplicationRepository;
 import com.startmywedding.modules.vendor.repository.VendorRepository;
+import com.startmywedding.modules.vendor.service.port.ApplicationProofStorage;
 
 /**
  * Vendor applications for the admin module (SMW-105). It has no role check of its own:
@@ -34,6 +36,7 @@ import com.startmywedding.modules.vendor.repository.VendorRepository;
 public class VendorApplicationReviewService {
 
     public static final String APPLICATION_NOT_FOUND = "Application not found";
+    public static final String NO_PROOF = "This application has no PDF";
 
     // Newest first, id breaks ties so paging is stable
     private static final Sort NEWEST_FIRST = Sort.by(Sort.Direction.DESC, "submittedAt", "id");
@@ -41,12 +44,14 @@ public class VendorApplicationReviewService {
     private final VendorApplicationRepository applicationRepository;
     private final VendorRepository vendorRepository;
     private final UserService userService;
+    private final ApplicationProofStorage proofStorage;
 
     public VendorApplicationReviewService(VendorApplicationRepository applicationRepository,
-            VendorRepository vendorRepository, UserService userService) {
+            VendorRepository vendorRepository, UserService userService, ApplicationProofStorage proofStorage) {
         this.applicationRepository = applicationRepository;
         this.vendorRepository = vendorRepository;
         this.userService = userService;
+        this.proofStorage = proofStorage;
     }
 
     // A null status means all; page and size limits are checked by the controller
@@ -90,6 +95,16 @@ public class VendorApplicationReviewService {
                         vendor.getBusinessName(), VendorMapper.toCategorySummary(vendor.getCategory()),
                         vendor.getDistrict(), vendor.getDescription(), vendor.getPhone(), vendor.getEmail()),
                 previous);
+    }
+
+    // No transaction: the file is read after this returns. The key stays in here.
+    public StoredDocument loadProof(Long id) {
+        VendorApplication application = applicationRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException(APPLICATION_NOT_FOUND));
+        if (!hasProof(application)) {
+            throw new ResourceNotFoundException(NO_PROOF);
+        }
+        return proofStorage.load(application.getProofDocumentKey());
     }
 
     private static ApplicationSummaryResponse toSummary(VendorApplication application, Vendor vendor) {
