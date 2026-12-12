@@ -144,5 +144,5 @@ Both return only `APPROVED` vendors. Trust details are never made up:
 ```bash
 docker compose logs -f backend   # follow backend logs
 docker compose down              # stop containers, keep data
-docker compose down -v           # stop and DELETE all MySQL and MongoDB data
+docker compose down -v           # stop and DELETE all MySQL and MongoDB data and the private documents (vendor PDFs)
 ```

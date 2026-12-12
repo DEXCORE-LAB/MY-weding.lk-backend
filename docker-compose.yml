@@ -71,7 +71,11 @@ services:
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
     ports:
       - "8080:8080"
+    volumes:
+      # Vendor proof PDFs, kept when the container is rebuilt
+      - private-documents:/app/private-documents
 
 volumes:
   mongo-data:
   mysql-data:
+  private-documents:

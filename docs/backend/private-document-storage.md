@@ -134,7 +134,13 @@ A key like `../../etc/passwd` could escape the folder if it were used as a path.
 
 - The path is relative to where you run the app: running from the repo root uses `private-documents/`,
   running from `backend/` uses `backend/private-documents/`. Both are git-ignored and in `backend/.dockerignore`.
+- The full path is logged once at startup (`Private documents folder: ...`). If a document gives 404, check
+  that the app was started from the same folder as when it was saved.
 - The folder is created on the **first save**, not at startup.
+- **Docker Compose** keeps the files in the named volume `private-documents`, mounted at
+  `/app/private-documents`. The `Dockerfile` creates that folder for the `spring` user, so a new volume is
+  writable. Rebuilding the container keeps the files; `docker compose down -v` deletes them. Files in your
+  local `backend/private-documents` folder are not in the volume.
 - **Overlap rule:** the app refuses to start if the private folder is the same as, inside, or contains the
   public uploads folder (`app.storage.local.root-dir`). In dev the uploads folder is served publicly, so an
   overlap would make private files public.
@@ -143,10 +149,6 @@ A key like `../../etc/passwd` could escape the folder if it were used as a path.
 
 ## Open items (LP's decision)
 
-- **Docker:** in Docker Compose the backend runs as user `spring` in `/app`, which is owned by root, so it
-  probably can't create the folder, and files would be lost when the container is rebuilt. Not tested.
-  The likely fix is a named volume for `/app/private-documents` in `docker-compose.yml` plus a `mkdir`
-  and `chown` to `spring` in the `Dockerfile`. Not done yet.
 - **Prod:** where private documents live in prod (local disk or a private S3 location) is still open.
   `application-prod.properties` doesn't set anything for it yet.
 
