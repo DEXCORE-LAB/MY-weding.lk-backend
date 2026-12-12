@@ -129,6 +129,16 @@ Public, no login: the vendor sends the `applicationToken` from `/auth/verify-ema
 
 Success is `201 {"applicationId": 12, "status": "PENDING"}`.
 
+### Public vendor responses (GET `/api/v1/vendors`, `/api/v1/vendors/{id}`)
+
+Both return only `APPROVED` vendors. Trust details are never made up:
+
+- `verifiedDocument`: `true` only when the vendor is approved and sent a PDF proof with the
+  application. Show the "Verified" badge only then; social-link-only vendors get `false`.
+- `averageRating` is `null` and `reviewCount` is `0` until reviews exist. Treat null / 0 as
+  "no data" and hide that part.
+- There is no orders field yet (bookings aren't built). Hide "successful orders".
+
 ## Useful commands
 
 ```bash

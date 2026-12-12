@@ -2,9 +2,18 @@ package com.startmywedding.modules.vendor.mapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import org.junit.jupiter.api.Test;
+import java.util.List;
 
-// Plain JUnit, no Spring: only the short description rules.
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+
+import com.startmywedding.modules.vendor.entity.District;
+import com.startmywedding.modules.vendor.entity.Vendor;
+import com.startmywedding.modules.vendor.entity.VendorCategory;
+import com.startmywedding.modules.vendor.entity.VendorStatus;
+
+// Plain JUnit, no Spring: short description and verified badge rules.
 class VendorMapperTest {
 
     private static final String ELLIPSIS = "…";
@@ -64,5 +73,61 @@ class VendorMapperTest {
         String text = "z".repeat(200);
 
         assertThat(VendorMapper.shortDescription(text)).isEqualTo("z".repeat(140) + ELLIPSIS);
+    }
+
+    // SMW-98: verified badge
+
+    @Test
+    void approvedWithPdfIsVerified() {
+        Vendor vendor = vendor(VendorStatus.APPROVED, true);
+
+        assertThat(VendorMapper.isVerified(vendor)).isTrue();
+        assertThat(VendorMapper.toSummary(vendor, null).verifiedDocument()).isTrue();
+        assertThat(VendorMapper.toDetail(vendor, List.of()).verifiedDocument()).isTrue();
+    }
+
+    @Test
+    void approvedWithSocialLinkOnlyIsNotVerified() {
+        Vendor vendor = vendor(VendorStatus.APPROVED, false);
+
+        assertThat(VendorMapper.isVerified(vendor)).isFalse();
+        assertThat(VendorMapper.toSummary(vendor, null).verifiedDocument()).isFalse();
+        assertThat(VendorMapper.toDetail(vendor, List.of()).verifiedDocument()).isFalse();
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = VendorStatus.class, names = "APPROVED", mode = EnumSource.Mode.EXCLUDE)
+    void notApprovedIsNeverVerifiedEvenWithPdf(VendorStatus status) {
+        Vendor vendor = vendor(status, true);
+
+        assertThat(VendorMapper.isVerified(vendor)).isFalse();
+        assertThat(VendorMapper.toSummary(vendor, null).verifiedDocument()).isFalse();
+        assertThat(VendorMapper.toDetail(vendor, List.of()).verifiedDocument()).isFalse();
+    }
+
+    @Test
+    void ratingAndReviewsAreNeverMadeUp() {
+        Vendor vendor = vendor(VendorStatus.APPROVED, true);
+
+        assertThat(VendorMapper.toSummary(vendor, null).averageRating()).isNull();
+        assertThat(VendorMapper.toSummary(vendor, null).reviewCount()).isZero();
+        assertThat(VendorMapper.toDetail(vendor, List.of()).averageRating()).isNull();
+        assertThat(VendorMapper.toDetail(vendor, List.of()).reviewCount()).isZero();
+    }
+
+    private static Vendor vendor(VendorStatus status, boolean verifiedDocument) {
+        VendorCategory category = new VendorCategory();
+        category.setId(1L);
+        category.setCode("PHOTOGRAPHER");
+        category.setName("Photographer");
+
+        Vendor vendor = new Vendor();
+        vendor.setId(10L);
+        vendor.setBusinessName("Test Studio");
+        vendor.setCategory(category);
+        vendor.setDistrict(District.COLOMBO);
+        vendor.setStatus(status);
+        vendor.setVerifiedDocument(verifiedDocument);
+        return vendor;
     }
 }

@@ -2,6 +2,7 @@ package com.startmywedding.modules.vendor.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -304,6 +305,41 @@ class VendorQueryServiceTest {
         }
     }
 
+    // ---- verified badge (SMW-98) ----
+
+    @Test
+    void verifiedIsTrueOnlyForApprovedVendorsWithAPdf() {
+        Vendor pdf = verified(saveVendor("A Pdf Hall", "RECEPTION_HALL", District.COLOMBO, VendorStatus.APPROVED));
+        Vendor linkOnly = saveVendor("B Link Hall", "RECEPTION_HALL", District.COLOMBO, VendorStatus.APPROVED);
+        clear();
+
+        List<VendorSummaryResponse> content = list(null, null, null, null, 0, 12).content();
+
+        assertThat(content).extracting(VendorSummaryResponse::id, VendorSummaryResponse::verifiedDocument)
+                .containsExactly(tuple(pdf.getId(), true), tuple(linkOnly.getId(), false));
+        assertThat(service.getVendor(pdf.getId()).verifiedDocument()).isTrue();
+        assertThat(service.getVendor(linkOnly.getId()).verifiedDocument()).isFalse();
+    }
+
+    @Test
+    void notApprovedVendorWithAPdfIsNeverShownAsVerified() {
+        Vendor approved = saveVendor("Approved Hall", "RECEPTION_HALL", District.COLOMBO, VendorStatus.APPROVED);
+        Vendor pending = verified(saveVendor("Pending Pdf", "RECEPTION_HALL", District.COLOMBO, VendorStatus.PENDING));
+        Vendor rejected = verified(saveVendor("Rejected Pdf", "RECEPTION_HALL", District.COLOMBO,
+                VendorStatus.REJECTED));
+        Vendor suspended = verified(saveVendor("Suspended Pdf", "RECEPTION_HALL", District.COLOMBO,
+                VendorStatus.SUSPENDED));
+        clear();
+
+        assertThat(list(null, null, null, null, 0, 12).content())
+                .extracting(VendorSummaryResponse::id).containsExactly(approved.getId());
+        assertThat(list(null, null, null, null, 0, 12).content())
+                .noneMatch(VendorSummaryResponse::verifiedDocument);
+        for (Long id : List.of(pending.getId(), rejected.getId(), suspended.getId())) {
+            assertThatThrownBy(() -> service.getVendor(id)).isInstanceOf(ResourceNotFoundException.class);
+        }
+    }
+
     // ---- business name by user (used by the forum) ----
 
     @Test
@@ -364,6 +400,12 @@ class VendorQueryServiceTest {
         vendor.setBusinessName(name);
         vendor.setDistrict(district);
         vendor.setStatus(status);
+        return vendorRepository.saveAndFlush(vendor);
+    }
+
+    // Same as a vendor whose SMW-96 application had a PDF
+    private Vendor verified(Vendor vendor) {
+        vendor.setVerifiedDocument(true);
         return vendorRepository.saveAndFlush(vendor);
     }
 

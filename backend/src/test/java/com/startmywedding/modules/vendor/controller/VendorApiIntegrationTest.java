@@ -323,6 +323,42 @@ class VendorApiIntegrationTest {
         }
     }
 
+    // ---- verified badge (SMW-98) ----
+
+    @Test
+    void verifiedDocumentIsInTheListAndDetailJson() throws Exception {
+        Vendor pdf = verified(saveVendor("A Pdf Hall", "RECEPTION_HALL", District.COLOMBO, VendorStatus.APPROVED));
+        Vendor linkOnly = saveVendor("B Link Hall", "RECEPTION_HALL", District.COLOMBO, VendorStatus.APPROVED);
+        clear();
+
+        mockMvc.perform(get("/api/v1/vendors"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].id").value(pdf.getId()))
+                .andExpect(jsonPath("$.content[0].verifiedDocument").value(true))
+                .andExpect(jsonPath("$.content[1].id").value(linkOnly.getId()))
+                .andExpect(jsonPath("$.content[1].verifiedDocument").value(false));
+
+        mockMvc.perform(get("/api/v1/vendors/{id}", pdf.getId()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.verifiedDocument").value(true));
+        mockMvc.perform(get("/api/v1/vendors/{id}", linkOnly.getId()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.verifiedDocument").value(false));
+    }
+
+    @Test
+    void pendingVendorWithAPdfIsNotListedAndIs404() throws Exception {
+        Vendor pending = verified(saveVendor("Pending Pdf", "RECEPTION_HALL", District.COLOMBO,
+                VendorStatus.PENDING));
+        clear();
+
+        mockMvc.perform(get("/api/v1/vendors"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(0));
+        mockMvc.perform(get("/api/v1/vendors/{id}", pending.getId()))
+                .andExpect(status().isNotFound());
+    }
+
     @Test
     void nonNumberVendorIdIs400() throws Exception {
         mockMvc.perform(get("/api/v1/vendors/abc"))
@@ -356,6 +392,12 @@ class VendorApiIntegrationTest {
         vendor.setBusinessName(name);
         vendor.setDistrict(district);
         vendor.setStatus(status);
+        return vendorRepository.saveAndFlush(vendor);
+    }
+
+    // Same as a vendor whose SMW-96 application had a PDF
+    private Vendor verified(Vendor vendor) {
+        vendor.setVerifiedDocument(true);
         return vendorRepository.saveAndFlush(vendor);
     }
 

@@ -16,6 +16,7 @@ import com.startmywedding.modules.vendor.entity.PackageAttributeValue;
 import com.startmywedding.modules.vendor.entity.Vendor;
 import com.startmywedding.modules.vendor.entity.VendorCategory;
 import com.startmywedding.modules.vendor.entity.VendorPackage;
+import com.startmywedding.modules.vendor.entity.VendorStatus;
 
 /**
  * Entity to DTO mapping for the vendor module. Call it inside a transaction (lazy links).
@@ -51,6 +52,7 @@ public final class VendorMapper {
                 shortDescription(vendor.getDescription()),
                 startingPrice,
                 null,
+                isVerified(vendor),
                 null,
                 0);
     }
@@ -76,9 +78,15 @@ public final class VendorMapper {
                 vendor.getFacebookUrl(),
                 vendor.getInstagramUrl(),
                 startingPrice,
+                isVerified(vendor),
                 null,
                 0,
                 packages);
+    }
+
+    // Badge only for APPROVED vendors with a PDF proof; queries already filter APPROVED, this is a second check
+    public static boolean isVerified(Vendor vendor) {
+        return vendor.getStatus() == VendorStatus.APPROVED && vendor.isVerifiedDocument();
     }
 
     // values must already be this package's, in attribute display order
