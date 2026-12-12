@@ -2,6 +2,8 @@ package com.startmywedding.modules.vendor.repository;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 
 import org.springframework.data.domain.Page;
@@ -63,6 +65,10 @@ public interface VendorRepository extends JpaRepository<Vendor, Long> {
     Optional<Vendor> findApprovedById(@Param("id") Long id);
 
     Optional<Vendor> findByUserId(Long userId);
+
+    // Any status, for the admin application list (SMW-105); category in the same query
+    @Query("select v from Vendor v join fetch v.category where v.id in :ids")
+    List<Vendor> findWithCategoryByIdIn(@Param("ids") Collection<Long> ids);
 
     // SMW-96 re-apply: category_id is updatable=false, so it only changes here and only while REJECTED.
     // Flushes before and clears after, so reload the vendor afterwards. Returns 0 if not REJECTED.

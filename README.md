@@ -129,6 +129,19 @@ Public, no login: the vendor sends the `applicationToken` from `/auth/verify-ema
 
 Success is `201 {"applicationId": 12, "status": "PENDING"}`.
 
+### Admin: vendor applications (`/api/v1/admin/vendor-applications`)
+
+Needs an `ADMIN` access token: 401 without a login, 403 for other roles.
+
+- GET `/api/v1/admin/vendor-applications` lists applications, newest first. Optional `status`
+  (`PENDING`, `APPROVED`, `REJECTED`; leave it out for all), `page` (from 0) and `size` (1 to 50,
+  default 20).
+- GET `/api/v1/admin/vendor-applications/{id}` returns one application with the vendor's details and
+  `previousApplications`. 404 if it doesn't exist.
+- `hasProof` says whether a PDF was sent. The storage key is never in a response.
+- `rejectionReasons` are codes: `DOCUMENT_UNCLEAR`, `DOCUMENT_INVALID`, `SOCIAL_LINK_NOT_BUSINESS`,
+  `DETAILS_MISMATCH`, `OTHER`.
+
 ### Public vendor responses (GET `/api/v1/vendors`, `/api/v1/vendors/{id}`)
 
 Both return only `APPROVED` vendors. Trust details are never made up:
