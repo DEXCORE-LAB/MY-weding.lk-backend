@@ -7,6 +7,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -15,6 +16,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -29,7 +31,9 @@ import org.springframework.http.MediaType;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
 
+import com.startmywedding.common.exception.DuplicateResourceException;
 import com.startmywedding.common.exception.ResourceNotFoundException;
 import com.startmywedding.common.response.PageResponse;
 import com.startmywedding.common.security.JwtService;
@@ -37,10 +41,13 @@ import com.startmywedding.common.security.Role;
 import com.startmywedding.common.security.SecurityConfig;
 import com.startmywedding.common.security.SecurityErrorHandler;
 import com.startmywedding.common.storage.StoredDocument;
+import com.startmywedding.modules.admin.dto.response.ReviewResultResponse;
+import com.startmywedding.modules.admin.service.AdminVendorApplicationService;
 import com.startmywedding.modules.vendor.dto.response.ApplicationDetailResponse;
 import com.startmywedding.modules.vendor.dto.response.ApplicationSummaryResponse;
 import com.startmywedding.modules.vendor.dto.response.CategorySummary;
 import com.startmywedding.modules.vendor.entity.District;
+import com.startmywedding.modules.vendor.entity.RejectionReason;
 import com.startmywedding.modules.vendor.entity.VendorApplicationStatus;
 import com.startmywedding.modules.vendor.service.VendorApplicationReviewService;
 
@@ -65,6 +72,9 @@ class AdminVendorApplicationControllerTest {
     @MockitoBean
     private VendorApplicationReviewService reviewService;
 
+    @MockitoBean
+    private AdminVendorApplicationService adminService;
+
     // ---- Who may use it ----
 
     @ParameterizedTest
@@ -82,6 +92,20 @@ class AdminVendorApplicationControllerTest {
                     .andExpect(status().isForbidden());
         }
         verifyNoInteractions(reviewService);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "/12/approve", "/12/reject" })
+    void onlyAdminsMayReview(String path) throws Exception {
+        String body = "{\"reasons\":[\"DOCUMENT_INVALID\"]}";
+        mockMvc.perform(post(URL + path).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isUnauthorized());
+        for (Role role : List.of(Role.COUPLE, Role.VENDOR)) {
+            mockMvc.perform(post(URL + path).contentType(MediaType.APPLICATION_JSON).content(body)
+                            .header(HttpHeaders.AUTHORIZATION, bearer(role)))
+                    .andExpect(status().isForbidden());
+        }
+        verifyNoInteractions(adminService);
     }
 
     // ---- List ----
@@ -178,6 +202,75 @@ class AdminVendorApplicationControllerTest {
                         .header(HttpHeaders.AUTHORIZATION, bearer(Role.ADMIN)))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.message").value("This application has no PDF"));
+    }
+
+    // ---- Approve and reject ----
+
+    @Test
+    void approveUsesTheLoggedInAdmin() throws Exception {
+        when(adminService.approve(12L, 1L))
+                .thenReturn(new ReviewResultResponse(12L, VendorApplicationStatus.APPROVED, SUBMITTED));
+
+        mockMvc.perform(post(URL + "/12/approve").header(HttpHeaders.AUTHORIZATION, bearer(Role.ADMIN)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(12))
+                .andExpect(jsonPath("$.status").value("APPROVED"))
+                .andExpect(jsonPath("$.reviewedAt").value("2026-12-12T10:00:00Z"));
+    }
+
+    @Test
+    void rejectPassesTheReasonsAndNote() throws Exception {
+        when(adminService.reject(12L, 1L, Set.of(RejectionReason.DOCUMENT_UNCLEAR, RejectionReason.OTHER), "Blurry"))
+                .thenReturn(new ReviewResultResponse(12L, VendorApplicationStatus.REJECTED, SUBMITTED));
+
+        reject("{\"reasons\":[\"DOCUMENT_UNCLEAR\",\"OTHER\",\"OTHER\"],\"note\":\"Blurry\"}")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("REJECTED"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "{}", "{\"reasons\":[]}" })
+    void rejectNeedsAReason(String body) throws Exception {
+        reject(body)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors[0].field").value("reasons"));
+        verifyNoInteractions(adminService);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "{\"reasons\":[\"OTHER\"]}", "{\"reasons\":[\"OTHER\"],\"note\":\"  \"}" })
+    void otherNeedsANote(String body) throws Exception {
+        reject(body)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors[0].field").value("note"))
+                .andExpect(jsonPath("$.fieldErrors[0].message").value("is required when the reason is OTHER"));
+        verifyNoInteractions(adminService);
+    }
+
+    @Test
+    void tooLongNoteAndUnknownReasonGet400() throws Exception {
+        reject("{\"reasons\":[\"DOCUMENT_INVALID\"],\"note\":\"" + "x".repeat(501) + "\"}")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors[0].field").value("note"));
+        reject("{\"reasons\":[\"NOT_A_REASON\"]}")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Malformed request body"));
+        verifyNoInteractions(adminService);
+    }
+
+    @Test
+    void alreadyReviewedGets409WithTheCode() throws Exception {
+        when(adminService.approve(12L, 1L)).thenThrow(new DuplicateResourceException(
+                "This application was already reviewed", "APPLICATION_ALREADY_REVIEWED"));
+
+        mockMvc.perform(post(URL + "/12/approve").header(HttpHeaders.AUTHORIZATION, bearer(Role.ADMIN)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("APPLICATION_ALREADY_REVIEWED"));
+    }
+
+    private ResultActions reject(String body) throws Exception {
+        return mockMvc.perform(post(URL + "/12/reject").contentType(MediaType.APPLICATION_JSON).content(body)
+                .header(HttpHeaders.AUTHORIZATION, bearer(Role.ADMIN)));
     }
 
     private String bearer(Role role) {

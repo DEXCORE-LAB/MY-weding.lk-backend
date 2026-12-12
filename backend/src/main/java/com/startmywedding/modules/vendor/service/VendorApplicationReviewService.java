@@ -1,5 +1,8 @@
 package com.startmywedding.modules.vendor.service;
 
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -10,8 +13,10 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.startmywedding.common.exception.DuplicateResourceException;
 import com.startmywedding.common.exception.ResourceNotFoundException;
 import com.startmywedding.common.response.PageResponse;
 import com.startmywedding.common.storage.StoredDocument;
@@ -23,6 +28,7 @@ import com.startmywedding.modules.vendor.entity.RejectionReason;
 import com.startmywedding.modules.vendor.entity.Vendor;
 import com.startmywedding.modules.vendor.entity.VendorApplication;
 import com.startmywedding.modules.vendor.entity.VendorApplicationStatus;
+import com.startmywedding.modules.vendor.entity.VendorStatus;
 import com.startmywedding.modules.vendor.mapper.VendorMapper;
 import com.startmywedding.modules.vendor.repository.VendorApplicationRepository;
 import com.startmywedding.modules.vendor.repository.VendorRepository;
@@ -105,6 +111,43 @@ public class VendorApplicationReviewService {
             throw new ResourceNotFoundException(NO_PROOF);
         }
         return proofStorage.load(application.getProofDocumentKey());
+    }
+
+    /**
+     * Approves the application and the vendor row. MANDATORY: the caller's transaction must also move the
+     * account (VendorAccountService), otherwise the statuses would disagree.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public ReviewedApplication approve(Long id, Long adminId) {
+        return review(id, adminId, VendorApplicationStatus.APPROVED, VendorStatus.APPROVED, null, null);
+    }
+
+    // Same rules as approve
+    @Transactional(propagation = Propagation.MANDATORY)
+    public ReviewedApplication reject(Long id, Long adminId, Collection<RejectionReason> reasons, String note) {
+        return review(id, adminId, VendorApplicationStatus.REJECTED, VendorStatus.REJECTED,
+                RejectionReason.toColumn(reasons), note == null || note.isBlank() ? null : note.trim());
+    }
+
+    private ReviewedApplication review(Long id, Long adminId, VendorApplicationStatus status,
+            VendorStatus vendorStatus, String reasons, String note) {
+        // The column keeps microseconds
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+        // First statement on purpose: a second admin waits here and then changes 0 rows
+        if (applicationRepository.reviewIfPending(id, status, reasons, note, adminId, now) == 0) {
+            if (!applicationRepository.existsById(id)) {
+                throw new ResourceNotFoundException(APPLICATION_NOT_FOUND);
+            }
+            throw new DuplicateResourceException(VendorApplicationErrorCodes.ALREADY_REVIEWED_MESSAGE,
+                    VendorApplicationErrorCodes.APPLICATION_ALREADY_REVIEWED);
+        }
+        Long vendorId = applicationRepository.findById(id).orElseThrow().getVendorId();
+        if (vendorRepository.reviewIfPending(vendorId, vendorStatus, now) == 0) {
+            throw new DuplicateResourceException(VendorApplicationErrorCodes.STATUS_CONFLICT_MESSAGE,
+                    VendorApplicationErrorCodes.VENDOR_STATUS_CONFLICT);
+        }
+        Long userId = vendorRepository.findById(vendorId).orElseThrow().getUserId();
+        return new ReviewedApplication(id, userId, status, now);
     }
 
     private static ApplicationSummaryResponse toSummary(VendorApplication application, Vendor vendor) {

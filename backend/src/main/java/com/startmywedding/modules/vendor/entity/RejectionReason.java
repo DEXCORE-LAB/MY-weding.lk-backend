@@ -1,7 +1,9 @@
 package com.startmywedding.modules.vendor.entity;
 
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.List;
+import java.util.stream.Collectors;
 
 /**
  * Why an admin rejected an application (SMW-105). Saved as comma-separated codes in
@@ -22,6 +24,11 @@ public enum RejectionReason {
 
     public String emailText() {
         return emailText;
+    }
+
+    // Always in enum order, each code once
+    public static String toColumn(Collection<RejectionReason> reasons) {
+        return Arrays.stream(values()).filter(reasons::contains).map(Enum::name).collect(Collectors.joining(","));
     }
 
     // Unknown text (e.g. a row edited by hand) is skipped, so one bad row can't break the page

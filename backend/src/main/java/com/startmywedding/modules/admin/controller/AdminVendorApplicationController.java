@@ -7,9 +7,12 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -18,7 +21,11 @@ import com.startmywedding.common.config.OpenApiConfig;
 import com.startmywedding.common.exception.ResourceNotFoundException;
 import com.startmywedding.common.response.ErrorResponse;
 import com.startmywedding.common.response.PageResponse;
+import com.startmywedding.common.security.AuthenticatedUser;
 import com.startmywedding.common.storage.StoredDocument;
+import com.startmywedding.modules.admin.dto.request.RejectApplicationRequest;
+import com.startmywedding.modules.admin.dto.response.ReviewResultResponse;
+import com.startmywedding.modules.admin.service.AdminVendorApplicationService;
 import com.startmywedding.modules.vendor.dto.response.ApplicationDetailResponse;
 import com.startmywedding.modules.vendor.dto.response.ApplicationSummaryResponse;
 import com.startmywedding.modules.vendor.entity.VendorApplicationStatus;
@@ -29,6 +36,7 @@ import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 
@@ -40,9 +48,12 @@ import jakarta.validation.constraints.Min;
 public class AdminVendorApplicationController {
 
     private final VendorApplicationReviewService reviewService;
+    private final AdminVendorApplicationService adminService;
 
-    public AdminVendorApplicationController(VendorApplicationReviewService reviewService) {
+    public AdminVendorApplicationController(VendorApplicationReviewService reviewService,
+            AdminVendorApplicationService adminService) {
         this.reviewService = reviewService;
+        this.adminService = adminService;
     }
 
     @Operation(summary = "Vendor applications, newest first")
@@ -78,6 +89,23 @@ public class AdminVendorApplicationController {
                 .cacheControl(CacheControl.noStore())
                 .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
                 .body(proof.content());
+    }
+
+    @Operation(summary = "Approve a pending application; the vendor can log in and is listed publicly. "
+            + "409 APPLICATION_ALREADY_REVIEWED or VENDOR_STATUS_CONFLICT")
+    @PostMapping("/{id}/approve")
+    public ReviewResultResponse approve(@PathVariable("id") Long id,
+            @AuthenticationPrincipal AuthenticatedUser admin) {
+        return adminService.approve(id, admin.id());
+    }
+
+    @Operation(summary = "Reject a pending application with at least one reason; OTHER needs a note. "
+            + "409 APPLICATION_ALREADY_REVIEWED or VENDOR_STATUS_CONFLICT")
+    @PostMapping("/{id}/reject")
+    public ReviewResultResponse reject(@PathVariable("id") Long id,
+            @Valid @RequestBody RejectApplicationRequest request,
+            @AuthenticationPrincipal AuthenticatedUser admin) {
+        return adminService.reject(id, admin.id(), request.reasons(), request.note());
     }
 
     // Always JSON: with Accept: application/pdf (Swagger UI) the global handler can't write it, giving a 500
