@@ -27,7 +27,8 @@ import lombok.Setter;
 @Table(name = "task", indexes = {
         @Index(name = "idx_task_couple_order", columnList = "couple_user_id, display_order"),
         @Index(name = "idx_task_category", columnList = "vendor_category_id"),
-        @Index(name = "idx_task_package", columnList = "selected_vendor_package_id")
+        @Index(name = "idx_task_package", columnList = "selected_vendor_package_id"),
+        @Index(name = "idx_task_budget_category", columnList = "budget_category_id")
 })
 public class Task extends BaseEntity {
 
@@ -41,6 +42,10 @@ public class Task extends BaseEntity {
     // Vendor module's category. Null = no vendor needed.
     @Column(name = "vendor_category_id")
     private Long vendorCategoryId;
+
+    // The couple's budget category its price counts in. Null = uncategorised.
+    @Column(name = "budget_category_id")
+    private Long budgetCategoryId;
 
     @Enumerated(EnumType.STRING)
     @JdbcTypeCode(SqlTypes.VARCHAR)

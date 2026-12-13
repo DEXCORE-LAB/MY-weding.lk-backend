@@ -2,6 +2,7 @@ package com.startmywedding.modules.task.repository;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Optional;
 
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
@@ -33,4 +34,26 @@ public interface TaskRepository extends JpaRepository<Task, Long> {
               and t.externalVendorName is not null
             """)
     BigDecimal sumExternalPrices(@Param("coupleUserId") Long coupleUserId);
+
+    // Empty for another couple's task, so the API answers 404.
+    Optional<Task> findByIdAndCoupleUserId(Long id, Long coupleUserId);
+
+    // Same rule as sumSelectedPrices, per budget category. A null id is the uncategorised tasks.
+    @Query("""
+            select t.budgetCategoryId as budgetCategoryId, sum(t.selectedPrice) as total from Task t
+            where t.coupleUserId = :coupleUserId
+              and t.selectedVendorPackageId is not null
+              and t.status <> com.startmywedding.modules.task.entity.TaskStatus.CANCELLED
+            group by t.budgetCategoryId
+            """)
+    List<CategoryAmount> sumSelectedPricesByCategory(@Param("coupleUserId") Long coupleUserId);
+
+    // Same rule as sumExternalPrices, per budget category.
+    @Query("""
+            select t.budgetCategoryId as budgetCategoryId, sum(t.externalPrice) as total from Task t
+            where t.coupleUserId = :coupleUserId
+              and t.externalVendorName is not null
+            group by t.budgetCategoryId
+            """)
+    List<CategoryAmount> sumExternalPricesByCategory(@Param("coupleUserId") Long coupleUserId);
 }
