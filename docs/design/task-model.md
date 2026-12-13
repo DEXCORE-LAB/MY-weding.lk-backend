@@ -238,6 +238,8 @@ LP approves) sets `selected_vendor_package_id` and the `selected_price` snapshot
 | Remaining | Not stored | total − spent − package commitments − external vendor commitments. Can go below 0 |
 | Unallocated | Not stored | total − sum of planned amounts. Can go below 0 (not blocked) |
 | Over budget | Not stored | remaining < 0 |
+| Over allocated | Not stored | unallocated < 0 (LP, 10.17). The UI shows a warning |
+| Planned total | Not stored | Sum of planned amounts |
 | Estimated cost | `task.estimated_cost` | Planning only, never deducted |
 
 Per category the summary shows: planned, spent (its expenses), committed (package and external
@@ -245,7 +247,25 @@ prices of the tasks in that category) and remaining (planned − spent − commi
 tasks without a budget category are shown as `uncategorisedCommitted`.
 
 If the couple hasn't set a total budget yet, total, remaining and unallocated are `null` and over
-budget is `false`; spent and commitments are still shown.
+budget and over allocated are `false`; spent, commitments, planned total and every per-category
+figure are still shown.
+
+### Summary endpoint (SMW-107 step 8)
+`GET /api/v1/couple/budget/summary`:
+```json
+{"totalBudget": 3000000.00, "spent": 120000.00, "packageCommitments": 150000.00,
+ "externalVendorCommitments": 40000.00, "commitments": 190000.00, "remaining": 2690000.00,
+ "plannedTotal": 3200000.00, "unallocated": -200000.00, "overBudget": false, "overAllocated": true,
+ "uncategorisedCommitted": 0.00,
+ "categories": [{"id": 41, "name": "Venue & reception", "planned": 1500000.00, "spent": 50000.00,
+                 "committed": 0.00, "remaining": 1450000.00}]}
+```
+- Money always has 2 decimals; an empty sum is `0.00`, never null (only the three total-based
+  values are null when no total is set).
+- Categories in the same order as the categories list, every category listed.
+- All reads run in one read-only transaction, so the numbers come from the same snapshot. 5 queries
+  (budget, categories, and expenses, package prices and external prices grouped by category); the
+  totals are added up from the grouped rows, so they always equal the sum of their parts.
 
 Everything is calculated on every request, not stored. A stored number would have to be updated
 on every booking, cancellation, expense and budget change, and one missed update leaves it wrong.
@@ -512,3 +532,5 @@ SMW-107 (after `V202612121800`):
     `CATEGORY_HAS_EXPENSES` stays as the safety net.
 16. Expense `paid_on` may be in the future and counts in spent right away (the remaining budget
     is the same either way). No date check.
+17. The summary has `overAllocated` (unallocated < 0) next to `overBudget` (remaining < 0); both
+    are false when no total is set. It also returns `plannedTotal` (sum of planned amounts).

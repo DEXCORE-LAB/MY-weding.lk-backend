@@ -12,7 +12,9 @@ import com.startmywedding.common.response.ErrorResponse;
 import com.startmywedding.common.security.AuthenticatedUser;
 import com.startmywedding.modules.task.dto.request.BudgetRequest;
 import com.startmywedding.modules.task.dto.response.BudgetResponse;
+import com.startmywedding.modules.task.dto.response.BudgetSummaryResponse;
 import com.startmywedding.modules.task.service.BudgetService;
+import com.startmywedding.modules.task.service.BudgetSummaryService;
 import com.startmywedding.modules.task.service.PlanningSetupService;
 
 import io.swagger.v3.oas.annotations.Operation;
@@ -24,7 +26,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 
 /**
- * The couple's total budget (SMW-107). COUPLE only: SecurityConfig guards /api/v1/couple/**.
+ * The couple's total budget and its summary (SMW-107). COUPLE only: SecurityConfig guards /api/v1/couple/**.
  * Every method creates the defaults first, outside any transaction.
  */
 @Tag(name = "Couple: budget", description = "The couple's total budget (COUPLE only)")
@@ -39,10 +41,13 @@ public class BudgetController {
 
     private final PlanningSetupService planningSetupService;
     private final BudgetService budgetService;
+    private final BudgetSummaryService budgetSummaryService;
 
-    public BudgetController(PlanningSetupService planningSetupService, BudgetService budgetService) {
+    public BudgetController(PlanningSetupService planningSetupService, BudgetService budgetService,
+            BudgetSummaryService budgetSummaryService) {
         this.planningSetupService = planningSetupService;
         this.budgetService = budgetService;
+        this.budgetSummaryService = budgetSummaryService;
     }
 
     @Operation(summary = "The couple's total budget", description = "totalBudget is null until the couple sets it.")
@@ -64,5 +69,19 @@ public class BudgetController {
             @AuthenticationPrincipal AuthenticatedUser user) {
         planningSetupService.ensureDefaults(user.id());
         return budgetService.setTotal(user.id(), request.totalBudget());
+    }
+
+    @Operation(summary = "The budget summary",
+            description = "spent = all expenses; commitments = package prices (CANCELLED left out) + external "
+                    + "vendor prices; remaining = total - spent - commitments; unallocated = total - plannedTotal. "
+                    + "remaining and unallocated may be negative: overBudget = remaining < 0, overAllocated = "
+                    + "unallocated < 0 (show a warning). Without a total, totalBudget, remaining and unallocated "
+                    + "are null and both flags false. Per category: planned, spent, committed and remaining "
+                    + "(planned - spent - committed).")
+    @ApiResponse(responseCode = "200", description = "The summary, money in LKR with 2 decimals")
+    @GetMapping("/summary")
+    public BudgetSummaryResponse summary(@AuthenticationPrincipal AuthenticatedUser user) {
+        planningSetupService.ensureDefaults(user.id());
+        return budgetSummaryService.summary(user.id());
     }
 }

@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
@@ -33,7 +34,10 @@ import com.startmywedding.common.security.Role;
 import com.startmywedding.common.security.SecurityConfig;
 import com.startmywedding.common.security.SecurityErrorHandler;
 import com.startmywedding.modules.task.dto.response.BudgetResponse;
+import com.startmywedding.modules.task.dto.response.BudgetSummaryResponse;
+import com.startmywedding.modules.task.dto.response.BudgetSummaryResponse.CategorySummary;
 import com.startmywedding.modules.task.service.BudgetService;
+import com.startmywedding.modules.task.service.BudgetSummaryService;
 import com.startmywedding.modules.task.service.PlanningSetupService;
 
 // Real security rules and validation, mocked services, no database
@@ -56,10 +60,13 @@ class BudgetControllerTest {
     private BudgetService budgetService;
 
     @MockitoBean
+    private BudgetSummaryService budgetSummaryService;
+
+    @MockitoBean
     private PlanningSetupService planningSetupService;
 
     static Stream<MockHttpServletRequestBuilder> allEndpoints() {
-        return Stream.of(get(URL), put(URL).contentType(MediaType.APPLICATION_JSON).content(BODY));
+        return Stream.of(get(URL), put(URL).contentType(MediaType.APPLICATION_JSON).content(BODY), get(URL + "/summary"));
     }
 
     // ---- Who may use it ----
@@ -68,7 +75,7 @@ class BudgetControllerTest {
     @MethodSource("allEndpoints")
     void anonymousGets401(MockHttpServletRequestBuilder request) throws Exception {
         mockMvc.perform(request).andExpect(status().isUnauthorized());
-        verifyNoInteractions(budgetService, planningSetupService);
+        verifyNoInteractions(budgetService, budgetSummaryService, planningSetupService);
     }
 
     @ParameterizedTest
@@ -78,7 +85,7 @@ class BudgetControllerTest {
             mockMvc.perform(request.header(HttpHeaders.AUTHORIZATION, bearer(role)))
                     .andExpect(status().isForbidden());
         }
-        verifyNoInteractions(budgetService, planningSetupService);
+        verifyNoInteractions(budgetService, budgetSummaryService, planningSetupService);
     }
 
     // ---- Defaults first ----
@@ -112,6 +119,46 @@ class BudgetControllerTest {
         order.verify(budgetService).setTotal(COUPLE_ID, total);
     }
 
+    // ---- Summary ----
+
+    @Test
+    void summaryCreatesTheDefaultsFirstAndKeepsTwoDecimals() throws Exception {
+        CategorySummary venue = new CategorySummary(41L, "Venue & reception", money("1500000.00"), money("0.00"),
+                money("0.00"), money("1500000.00"));
+        when(budgetSummaryService.summary(COUPLE_ID)).thenReturn(new BudgetSummaryResponse(money("1000000.00"),
+                money("0.00"), money("0.00"), money("0.00"), money("0.00"), money("1000000.00"), money("1500000.00"),
+                money("-500000.00"), false, true, money("0.00"), List.of(venue)));
+
+        String json = mockMvc.perform(get(URL + "/summary").header(HttpHeaders.AUTHORIZATION, couple()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.unallocated").value(-500000.00))
+                .andExpect(jsonPath("$.overBudget").value(false))
+                .andExpect(jsonPath("$.overAllocated").value(true))
+                .andExpect(jsonPath("$.categories[0].name").value("Venue & reception"))
+                .andReturn().getResponse().getContentAsString();
+        // Zeros are written as 0.00, not 0 or null
+        org.assertj.core.api.Assertions.assertThat(json)
+                .contains("\"spent\":0.00", "\"uncategorisedCommitted\":0.00", "\"committed\":0.00");
+
+        InOrder order = inOrder(planningSetupService, budgetSummaryService);
+        order.verify(planningSetupService).ensureDefaults(COUPLE_ID);
+        order.verify(budgetSummaryService).summary(COUPLE_ID);
+    }
+
+    @Test
+    void summaryWithoutATotalHasNullsInTheJson() throws Exception {
+        when(budgetSummaryService.summary(COUPLE_ID)).thenReturn(new BudgetSummaryResponse(null, money("0.00"),
+                money("0.00"), money("0.00"), money("0.00"), null, money("0.00"), null, false, false, money("0.00"),
+                List.of()));
+
+        String json = mockMvc.perform(get(URL + "/summary").header(HttpHeaders.AUTHORIZATION, couple()))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        org.assertj.core.api.Assertions.assertThat(json)
+                .contains("\"totalBudget\":null", "\"remaining\":null", "\"unallocated\":null",
+                        "\"overBudget\":false", "\"overAllocated\":false");
+    }
+
     // ---- Validation ----
 
     @ParameterizedTest
@@ -142,6 +189,10 @@ class BudgetControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message").value("Malformed request body"));
         verifyNoInteractions(budgetService);
+    }
+
+    private static BigDecimal money(String amount) {
+        return new BigDecimal(amount);
     }
 
     private String couple() {
