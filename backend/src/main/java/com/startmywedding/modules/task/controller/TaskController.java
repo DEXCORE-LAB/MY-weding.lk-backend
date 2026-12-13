@@ -6,6 +6,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -19,6 +20,7 @@ import com.startmywedding.common.config.OpenApiConfig;
 import com.startmywedding.common.response.ErrorResponse;
 import com.startmywedding.common.security.AuthenticatedUser;
 import com.startmywedding.modules.task.dto.request.TaskRequest;
+import com.startmywedding.modules.task.dto.request.TaskStatusRequest;
 import com.startmywedding.modules.task.dto.response.TaskResponse;
 import com.startmywedding.modules.task.entity.TaskStatus;
 import com.startmywedding.modules.task.service.PlanningSetupService;
@@ -107,6 +109,24 @@ public class TaskController {
             @AuthenticationPrincipal AuthenticatedUser user) {
         planningSetupService.ensureDefaults(user.id());
         return taskService.update(user.id(), id, request);
+    }
+
+    @Operation(summary = "Change a task's status",
+            description = "Couple moves only: NO_VENDOR -> EXTERNAL_VENDOR or COMPLETED; EXTERNAL_VENDOR -> "
+                    + "EXTERNAL_VENDOR (edit), NO_VENDOR or COMPLETED; CONFIRMED -> COMPLETED; COMPLETED -> "
+                    + "NO_VENDOR or EXTERNAL_VENDOR (only without a package); CANCELLED -> NO_VENDOR (clears the "
+                    + "package and price). External vendor fields only with EXTERNAL_VENDOR, name required.")
+    @ApiResponse(responseCode = "200", description = "Status changed")
+    @ApiResponse(responseCode = "400", description = "fieldErrors, or code TASK_STATUS_CHANGE_NOT_ALLOWED, "
+            + "EXTERNAL_VENDOR_NAME_REQUIRED or EXTERNAL_VENDOR_FIELDS_NOT_ALLOWED",
+            content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @ApiResponse(responseCode = "404", description = "No such task for this couple",
+            content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @PatchMapping("/{id}/status")
+    public TaskResponse changeStatus(@PathVariable("id") Long id, @Valid @RequestBody TaskStatusRequest request,
+            @AuthenticationPrincipal AuthenticatedUser user) {
+        planningSetupService.ensureDefaults(user.id());
+        return taskService.changeStatus(user.id(), id, request);
     }
 
     @Operation(summary = "Delete a task", description = "Default tasks too. Not while it has an active vendor package.")

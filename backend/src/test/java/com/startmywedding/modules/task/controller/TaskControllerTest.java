@@ -7,6 +7,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -37,6 +38,7 @@ import com.startmywedding.common.security.Role;
 import com.startmywedding.common.security.SecurityConfig;
 import com.startmywedding.common.security.SecurityErrorHandler;
 import com.startmywedding.modules.task.dto.request.TaskRequest;
+import com.startmywedding.modules.task.dto.request.TaskStatusRequest;
 import com.startmywedding.modules.task.dto.response.TaskResponse;
 import com.startmywedding.modules.task.entity.TaskStatus;
 import com.startmywedding.modules.task.service.PlanningSetupService;
@@ -53,6 +55,7 @@ class TaskControllerTest {
     private static final String URL = "/api/v1/couple/tasks";
     private static final long COUPLE_ID = 7L;
     private static final String BODY = "{\"title\":\"Book a henna artist\"}";
+    private static final String STATUS_BODY = "{\"status\":\"COMPLETED\"}";
 
     @Autowired
     private MockMvc mockMvc;
@@ -72,6 +75,7 @@ class TaskControllerTest {
                 get(URL + "/12"),
                 post(URL).contentType(MediaType.APPLICATION_JSON).content(BODY),
                 put(URL + "/12").contentType(MediaType.APPLICATION_JSON).content(BODY),
+                patch(URL + "/12/status").contentType(MediaType.APPLICATION_JSON).content(STATUS_BODY),
                 delete(URL + "/12"));
     }
 
@@ -167,6 +171,55 @@ class TaskControllerTest {
                     .andExpect(jsonPath("$.message").value("Validation failed"))
                     .andExpect(jsonPath("$.fieldErrors[0].field").value(field));
         }
+        verifyNoInteractions(taskService);
+    }
+
+    // ---- Status change ----
+
+    @Test
+    void changeStatusCreatesTheDefaultsFirst() throws Exception {
+        when(taskService.changeStatus(eq(COUPLE_ID), eq(12L), any(TaskStatusRequest.class))).thenReturn(response());
+
+        mockMvc.perform(patch(URL + "/12/status").contentType(MediaType.APPLICATION_JSON).content(STATUS_BODY)
+                        .header(HttpHeaders.AUTHORIZATION, couple()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(12));
+
+        InOrder order = inOrder(planningSetupService, taskService);
+        order.verify(planningSetupService).ensureDefaults(COUPLE_ID);
+        order.verify(taskService).changeStatus(eq(COUPLE_ID), eq(12L), any(TaskStatusRequest.class));
+    }
+
+    static Stream<Arguments> invalidStatusBodies() {
+        return Stream.of(
+                Arguments.of("{}", "status"),
+                Arguments.of("{\"status\":\"EXTERNAL_VENDOR\",\"externalVendorName\":\"" + "x".repeat(121) + "\"}",
+                        "externalVendorName"),
+                Arguments.of("{\"status\":\"EXTERNAL_VENDOR\",\"externalVendorName\":\"A\",\"externalVendorContact\":\""
+                        + "1".repeat(121) + "\"}", "externalVendorContact"),
+                Arguments.of("{\"status\":\"EXTERNAL_VENDOR\",\"externalVendorName\":\"A\",\"externalPrice\":-1}",
+                        "externalPrice"),
+                Arguments.of("{\"status\":\"EXTERNAL_VENDOR\",\"externalVendorName\":\"A\",\"externalPrice\":1.005}",
+                        "externalPrice"));
+    }
+
+    @ParameterizedTest
+    @MethodSource("invalidStatusBodies")
+    void invalidStatusBodyIs400(String body, String field) throws Exception {
+        mockMvc.perform(patch(URL + "/12/status").contentType(MediaType.APPLICATION_JSON).content(body)
+                        .header(HttpHeaders.AUTHORIZATION, couple()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Validation failed"))
+                .andExpect(jsonPath("$.fieldErrors[0].field").value(field));
+        verifyNoInteractions(taskService);
+    }
+
+    @Test
+    void unknownStatusValueInBodyIs400() throws Exception {
+        mockMvc.perform(patch(URL + "/12/status").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"FOO\"}").header(HttpHeaders.AUTHORIZATION, couple()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Malformed request body"));
         verifyNoInteractions(taskService);
     }
 

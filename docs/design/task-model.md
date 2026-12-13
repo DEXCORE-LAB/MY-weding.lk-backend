@@ -170,13 +170,29 @@ that the move is in this table; any other move throws `BadRequestException` (400
 | EXTERNAL_VENDOR | NO_VENDOR | Couple removes the outside vendor. Clears the external fields |
 | NO_VENDOR | COMPLETED | Couple marks a task done without a vendor (e.g. "Buy the rings") |
 | EXTERNAL_VENDOR | COMPLETED | Couple marks it done. The external vendor details stay |
-| CONFIRMED | COMPLETED | Couple marks it done. No wedding-date check for now. TODO: only after the wedding date from the couple profile |
+| CONFIRMED | COMPLETED | Couple marks it done. Allowed with the active package (package and price kept). No wedding-date check for now. TODO (Sprint 3 booking design): completion allowed only on or after the wedding date, because it counts towards a "successful booking" for early fund release |
 | COMPLETED | NO_VENDOR | Undo, only for tasks without a marketplace package (`selected_vendor_package_id` NULL). Clears the external fields |
 | COMPLETED | EXTERNAL_VENDOR | Undo, only for tasks without a marketplace package. Name required (the kept details can be sent again) |
 | CANCELLED | NO_VENDOR | Couple looks for a new vendor, after a couple cancel or an admin-approved vendor cancel. Clears the package and price |
 
 Tasks with a marketplace package can't undo COMPLETED; they get their own rules with the booking
 flow.
+
+How the couple's status endpoint applies this (SMW-107 step 5, rules in `TaskStatusRules`):
+- Any move not in the table above → 400 `TASK_STATUS_CHANGE_NOT_ALLOWED`. That includes the booking
+  statuses as a target, the same status again (only EXTERNAL_VENDOR → EXTERNAL_VENDOR is allowed, as
+  the edit), and CANCELLED → EXTERNAL_VENDOR (go to NO_VENDOR first, then EXTERNAL_VENDOR).
+- A task with an active package (package set, status not CANCELLED) only allows CONFIRMED →
+  COMPLETED. Undo of COMPLETED needs no package at all.
+- Moving to EXTERNAL_VENDOR: name required (trimmed, not blank) → else 400
+  `EXTERNAL_VENDOR_NAME_REQUIRED`. Contact and price are optional; all three are replaced by the
+  body (a field left out is cleared). Name and contact up to 120 characters, price >= 0 with 2
+  decimals.
+- External fields sent with any other target → 400 `EXTERNAL_VENDOR_FIELDS_NOT_ALLOWED`. Unknown
+  JSON fields are ignored.
+- External fields are cleared when moving to NO_VENDOR, kept on EXTERNAL_VENDOR → COMPLETED. So
+  `external_price` counts (name set) on EXTERNAL_VENDOR and on COMPLETED tasks that had one, and
+  stops counting after an undo.
 
 **Booking and payment moves (planned for Sprint 2, not built in SMW-107):**
 
@@ -319,8 +335,9 @@ Templates 1–23 come from the SMW-65 seed; SMW-107 adds the budget category cod
   400 `TASK_DELETE_NOT_ALLOWED`. A CANCELLED task that still has its package CAN be deleted.
   (Replaces the older "AWAITING_PAYMENT or CONFIRMED can't be deleted" rule, LP 13 Dec.)
 - Category lock: changing `vendor_category_id` on a task with an active selected package gives
-  400 `TASK_CATEGORY_LOCKED`. Sending the same value is fine. A CANCELLED task's category can be
-  changed.
+  400 `TASK_CATEGORY_LOCKED`. Sending the same value is fine. Leaving `vendorCategoryId` out of
+  the PUT counts as a change (PUT replaces the field), so it's locked too (confirmed by LP, 13 Dec).
+  A CANCELLED task's category can be changed.
 - Later, with the package lookup: linking a package to a task must check that the package's
   vendor category matches the task's category.
 - A category that still has expenses can't be deleted: 400 `CATEGORY_HAS_EXPENSES` (move or
@@ -389,10 +406,14 @@ SMW-107 (after `V202612121800`):
 ## 8. Open questions (Sprint 2)
 
 - Booking sets the package when the request is sent, so AWAITING_VENDOR tasks have an active
-  package and can't be deleted. But a CANCELLED task with a package can be deleted while a booking
-  still points to it with `task_id`. What should `booking.task_id` do then (ON DELETE SET NULL,
-  CASCADE, ...)? To agree with Member 2.
+  package and can't be deleted. A CANCELLED task with a package can be deleted while a booking
+  still points to it. Decided by LP (13 Dec, built in Sprint 3): the booking keeps its own copy
+  (package name, price, vendor, date), and `booking.task_id` uses ON DELETE SET NULL.
 - Undo of COMPLETED for tasks with a marketplace package: rules come with the booking flow.
+- CONFIRMED → COMPLETED by the couple has no wedding-date check yet (nothing can reach CONFIRMED
+  until bookings exist). A "successful booking" for early fund release = a completed booking with
+  no complaints, so the booking module must decide when the couple may complete it. Sprint 3
+  booking design (LP): only on or after the wedding date.
 
 ## 9. Decisions (LP, 27 Nov)
 

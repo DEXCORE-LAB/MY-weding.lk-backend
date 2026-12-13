@@ -11,6 +11,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.startmywedding.common.exception.BadRequestException;
 import com.startmywedding.common.exception.ResourceNotFoundException;
 import com.startmywedding.modules.task.dto.request.TaskRequest;
+import com.startmywedding.modules.task.dto.request.TaskStatusRequest;
 import com.startmywedding.modules.task.dto.response.TaskResponse;
 import com.startmywedding.modules.task.entity.Task;
 import com.startmywedding.modules.task.entity.TaskStatus;
@@ -101,6 +102,50 @@ public class TaskService {
         }
         taskRepository.delete(task);
         log.info("Couple {} deleted task {}", coupleUserId, taskId);
+    }
+
+    // The couple's status moves; booking and payment get their own entry point later
+    public TaskResponse changeStatus(Long coupleUserId, Long taskId, TaskStatusRequest request) {
+        Task task = findOwned(coupleUserId, taskId);
+        TaskStatus from = task.getStatus();
+        TaskStatus to = request.status();
+        TaskStatusRules.checkCoupleMove(from, to, task.getSelectedVendorPackageId() != null);
+
+        if (to == TaskStatus.EXTERNAL_VENDOR) {
+            String name = trimToNull(request.externalVendorName());
+            if (name == null) {
+                throw new BadRequestException(TaskErrorCodes.NAME_REQUIRED_MESSAGE,
+                        TaskErrorCodes.EXTERNAL_VENDOR_NAME_REQUIRED);
+            }
+            task.setExternalVendorName(name);
+            task.setExternalVendorContact(trimToNull(request.externalVendorContact()));
+            task.setExternalPrice(request.externalPrice());
+        } else if (request.hasExternalFields()) {
+            throw new BadRequestException(TaskErrorCodes.FIELDS_NOT_ALLOWED_MESSAGE,
+                    TaskErrorCodes.EXTERNAL_VENDOR_FIELDS_NOT_ALLOWED);
+        }
+
+        if (to == TaskStatus.NO_VENDOR) {
+            // Back to the start: no outside vendor, and a cancelled booking's package is let go
+            clearExternalVendor(task);
+            task.setSelectedVendorPackageId(null);
+            task.setSelectedPrice(null);
+        }
+        // COMPLETED keeps whatever vendor details the task had
+        task.setStatus(to);
+
+        log.info("Couple {} moved task {} from {} to {}", coupleUserId, taskId, from, to);
+        return TaskMapper.toResponse(task);
+    }
+
+    private static void clearExternalVendor(Task task) {
+        task.setExternalVendorName(null);
+        task.setExternalVendorContact(null);
+        task.setExternalPrice(null);
+    }
+
+    private static String trimToNull(String value) {
+        return value == null || value.isBlank() ? null : value.strip();
     }
 
     private Task findOwned(Long coupleUserId, Long taskId) {
