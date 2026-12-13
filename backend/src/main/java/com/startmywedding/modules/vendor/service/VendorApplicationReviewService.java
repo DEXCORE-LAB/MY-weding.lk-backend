@@ -147,7 +147,7 @@ public class VendorApplicationReviewService {
                     VendorApplicationErrorCodes.VENDOR_STATUS_CONFLICT);
         }
         Long userId = vendorRepository.findById(vendorId).orElseThrow().getUserId();
-        return new ReviewedApplication(id, userId, status, now);
+        return new ReviewedApplication(id, userId, status, now, RejectionReason.fromColumn(reasons), note);
     }
 
     private static ApplicationSummaryResponse toSummary(VendorApplication application, Vendor vendor) {

@@ -2,6 +2,13 @@ package com.startmywedding.modules.admin.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 import java.util.List;
 import java.util.Map;
@@ -21,6 +28,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
@@ -31,6 +39,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
@@ -41,6 +50,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.mysql.MySQLContainer;
 
 import com.startmywedding.common.config.JpaConfig;
+import com.startmywedding.common.email.EmailService;
 import com.startmywedding.common.exception.DuplicateResourceException;
 import com.startmywedding.common.exception.ResourceNotFoundException;
 import com.startmywedding.common.security.Role;
@@ -53,11 +63,13 @@ import com.startmywedding.modules.vendor.service.port.ApplicationProofStorage;
 /**
  * Approve and reject on a real MySQL (skipped if Docker isn't running): the three statuses always agree.
  * NOT_SUPPORTED so each service call really commits; reads go through JdbcTemplate.
+ * The real email listener runs too (EmailService mocked): one email per review, only after the commit.
  */
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({ JpaConfig.class, UserService.class, VendorAccountService.class, VendorApplicationReviewService.class,
-        AdminVendorApplicationService.class, AdminVendorReviewDbTest.Config.class })
+        AdminVendorApplicationService.class, VendorReviewEmailListener.class, AdminVendorReviewDbTest.Config.class })
+@TestPropertySource(properties = "app.frontend-url=http://localhost:5173")
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 @Testcontainers(disabledWithoutDocker = true)
 class AdminVendorReviewDbTest {
@@ -93,6 +105,9 @@ class AdminVendorReviewDbTest {
 
     @MockitoBean
     private ApplicationProofStorage proofStorage;
+
+    @MockitoBean
+    private EmailService emailService;
 
     private final ExecutorService threads = Executors.newFixedThreadPool(2);
     private JdbcTemplate jdbc;
@@ -137,6 +152,8 @@ class AdminVendorReviewDbTest {
         assertThat(row.get("reviewed_at")).isNotNull();
         assertThat(row.get("rejection_reason")).isNull();
         assertThat(row.get("rejection_note")).isNull();
+        verify(emailService).send(eq(vendorEmail()), eq(VendorReviewEmailListener.APPROVED_SUBJECT),
+                eq("vendor-approved"), anyMap());
     }
 
     @Test
@@ -149,6 +166,14 @@ class AdminVendorReviewDbTest {
         assertThat(row.get("rejection_reason")).isEqualTo("DOCUMENT_UNCLEAR,OTHER");
         assertThat(row.get("rejection_note")).isEqualTo("Please rename the page");
         assertThat(((Number) row.get("reviewed_by")).longValue()).isEqualTo(firstAdmin);
+
+        // The email has what was saved: reasons in enum order, the trimmed note
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, Object>> model = ArgumentCaptor.forClass(Map.class);
+        verify(emailService).send(eq(vendorEmail()), eq(VendorReviewEmailListener.REJECTED_SUBJECT),
+                eq("vendor-rejected"), model.capture());
+        assertThat(model.getValue()).containsEntry("reasons", List.of(RejectionReason.DOCUMENT_UNCLEAR.emailText(),
+                RejectionReason.OTHER.emailText())).containsEntry("note", "Please rename the page");
     }
 
     @Test
@@ -171,6 +196,8 @@ class AdminVendorReviewDbTest {
         assertAllStatuses("APPROVED");
         assertThat(((Number) applicationRow().get("reviewed_by")).longValue()).isEqualTo(firstAdmin);
         assertThat(applicationRow().get("rejection_reason")).isNull();
+        // Only the first review's email
+        verify(emailService, times(1)).send(anyString(), anyString(), anyString(), anyMap());
     }
 
     // One approves and one rejects at the same moment; who wins is random
@@ -190,6 +217,11 @@ class AdminVendorReviewDbTest {
         assertAllStatuses(approved ? "APPROVED" : "REJECTED");
         assertThat(((Number) applicationRow().get("reviewed_by")).longValue())
                 .isEqualTo(approved ? firstAdmin : secondAdmin);
+        // The vendor gets the winner's email only
+        verify(emailService, times(1)).send(anyString(), anyString(), anyString(), anyMap());
+        verify(emailService).send(eq(vendorEmail()), eq(approved
+                ? VendorReviewEmailListener.APPROVED_SUBJECT
+                : VendorReviewEmailListener.REJECTED_SUBJECT), anyString(), anyMap());
     }
 
     // The first admin's transaction is still open, so the overlap is certain here
@@ -198,6 +230,8 @@ class AdminVendorReviewDbTest {
         CountDownLatch start = new CountDownLatch(0);
         Future<String> second = new TransactionTemplate(transactionManager).execute(status -> {
             service.approve(applicationId, firstAdmin);
+            // Not committed yet, so no email yet
+            verifyNoInteractions(emailService);
             Future<String> waiting = threads.submit(outcome(start, () -> service.reject(applicationId, secondAdmin,
                     Set.of(RejectionReason.DOCUMENT_INVALID), null)));
             assertThatThrownBy(() -> waiting.get(1, TimeUnit.SECONDS)).isInstanceOf(TimeoutException.class);
@@ -206,6 +240,8 @@ class AdminVendorReviewDbTest {
 
         assertThat(second.get(30, TimeUnit.SECONDS)).isEqualTo(ALREADY_REVIEWED);
         assertAllStatuses("APPROVED");
+        verify(emailService, times(1)).send(anyString(), anyString(), anyString(), anyMap());
+        verify(emailService).send(any(), eq(VendorReviewEmailListener.APPROVED_SUBJECT), any(), any());
     }
 
     @Test
@@ -218,6 +254,7 @@ class AdminVendorReviewDbTest {
         assertThat(applicationRow().get("reviewed_by")).isNull();
         assertThat(vendorStatus()).isEqualTo("PENDING");
         assertThat(accountStatus()).isEqualTo("REJECTED");
+        verifyNoInteractions(emailService);
     }
 
     @Test
@@ -229,6 +266,7 @@ class AdminVendorReviewDbTest {
         assertThat(applicationRow().get("status")).isEqualTo("PENDING");
         assertThat(vendorStatus()).isEqualTo("SUSPENDED");
         assertThat(accountStatus()).isEqualTo("PENDING_REVIEW");
+        verifyNoInteractions(emailService);
     }
 
     @Test
@@ -236,6 +274,7 @@ class AdminVendorReviewDbTest {
         assertThatThrownBy(() -> service.approve(999_999L, firstAdmin))
                 .isInstanceOf(ResourceNotFoundException.class)
                 .hasMessage("Application not found");
+        verifyNoInteractions(emailService);
     }
 
     // ---- Helpers ----
@@ -270,6 +309,10 @@ class AdminVendorReviewDbTest {
 
     private String vendorStatus() {
         return jdbc.queryForObject("SELECT status FROM vendor WHERE user_id = ?", String.class, userId);
+    }
+
+    private String vendorEmail() {
+        return jdbc.queryForObject("SELECT email FROM users WHERE id = ?", String.class, userId);
     }
 
     private String accountStatus() {

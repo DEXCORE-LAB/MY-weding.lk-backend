@@ -148,6 +148,10 @@ Needs an `ADMIN` access token: 401 without a login, 403 for other roles.
   `{"reasons": ["DOCUMENT_UNCLEAR"], "note": "optional, max 500"}` answer
   `200 {"id": 12, "status": "APPROVED", "reviewedAt": "..."}`. At least one reason is needed, and
   `OTHER` needs a note (400 `fieldErrors` on `reasons` / `note`).
+- After the review is saved, the vendor gets an email: "approved" with a link to
+  `<FRONTEND_URL>/login`, or "not approved" with the text of each reason, the note and a link to
+  `<FRONTEND_URL>/register/vendor` to apply again. A failed email is only logged (with the
+  application id) and never turns the 200 into an error.
 - `hasProof` says whether a PDF was sent. The storage key is never in a response.
 - `rejectionReasons` are codes: `DOCUMENT_UNCLEAR`, `DOCUMENT_INVALID`, `SOCIAL_LINK_NOT_BUSINESS`,
   `DETAILS_MISMATCH`, `OTHER`.

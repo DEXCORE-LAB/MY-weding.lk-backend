@@ -5,12 +5,16 @@ import java.util.function.Consumer;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.startmywedding.common.exception.DuplicateResourceException;
 import com.startmywedding.modules.admin.dto.response.ReviewResultResponse;
+import com.startmywedding.modules.admin.event.VendorApplicationReviewedEvent;
+import com.startmywedding.modules.user.dto.response.UserResponse;
 import com.startmywedding.modules.user.exception.InvalidVendorStatusTransitionException;
+import com.startmywedding.modules.user.service.UserService;
 import com.startmywedding.modules.user.service.VendorAccountService;
 import com.startmywedding.modules.vendor.entity.RejectionReason;
 import com.startmywedding.modules.vendor.service.ReviewedApplication;
@@ -20,6 +24,7 @@ import com.startmywedding.modules.vendor.service.VendorApplicationReviewService;
 /**
  * Approve or reject a vendor application (SMW-105). ONE transaction changes vendor_application,
  * vendor.status and users.vendor_status, so they always agree: any error undoes all three.
+ * The vendor's email is sent by VendorReviewEmailListener after the commit.
  */
 @Service
 public class AdminVendorApplicationService {
@@ -28,11 +33,15 @@ public class AdminVendorApplicationService {
 
     private final VendorApplicationReviewService reviewService;
     private final VendorAccountService vendorAccountService;
+    private final UserService userService;
+    private final ApplicationEventPublisher events;
 
     public AdminVendorApplicationService(VendorApplicationReviewService reviewService,
-            VendorAccountService vendorAccountService) {
+            VendorAccountService vendorAccountService, UserService userService, ApplicationEventPublisher events) {
         this.reviewService = reviewService;
         this.vendorAccountService = vendorAccountService;
+        this.userService = userService;
+        this.events = events;
     }
 
     @Transactional
@@ -61,7 +70,10 @@ public class AdminVendorApplicationService {
         }
     }
 
-    private static ReviewResultResponse finish(ReviewedApplication reviewed, Long adminId) {
+    private ReviewResultResponse finish(ReviewedApplication reviewed, Long adminId) {
+        UserResponse vendor = userService.getById(reviewed.userId());
+        events.publishEvent(new VendorApplicationReviewedEvent(reviewed.id(), vendor.email(), vendor.fullName(),
+                reviewed.status(), reviewed.reasons(), reviewed.note()));
         log.info("Vendor application {} {} by admin {}", reviewed.id(), reviewed.status(), adminId);
         return new ReviewResultResponse(reviewed.id(), reviewed.status(), reviewed.reviewedAt());
     }
