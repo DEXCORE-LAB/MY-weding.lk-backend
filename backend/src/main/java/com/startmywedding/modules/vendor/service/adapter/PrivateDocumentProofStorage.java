@@ -9,6 +9,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.multipart.MultipartFile;
 
 import com.startmywedding.common.storage.PrivateDocumentStorage;
+import com.startmywedding.common.storage.StoredDocument;
 import com.startmywedding.modules.vendor.service.port.ApplicationProofStorage;
 
 /**
@@ -32,6 +33,11 @@ public class PrivateDocumentProofStorage implements ApplicationProofStorage {
         } catch (IOException ex) {
             throw new UncheckedIOException("Could not read the uploaded proof", ex);
         }
+    }
+
+    @Override
+    public StoredDocument load(String key) {
+        return documents.load(key);
     }
 
     @Override

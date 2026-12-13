@@ -24,7 +24,10 @@ import lombok.Setter;
 @Setter
 @Entity
 @Table(name = "vendor_application",
-        indexes = @Index(name = "idx_vendor_application_vendor", columnList = "vendor_id, submitted_at"))
+        indexes = {
+                @Index(name = "idx_vendor_application_vendor", columnList = "vendor_id, submitted_at"),
+                @Index(name = "idx_vendor_application_status", columnList = "status, submitted_at")
+        })
 public class VendorApplication extends BaseEntity {
 
     // Plain id, the FK is in the database
@@ -46,9 +49,13 @@ public class VendorApplication extends BaseEntity {
     @Column(name = "status", nullable = false, length = 20)
     private VendorApplicationStatus status = VendorApplicationStatus.PENDING;
 
-    // Review columns, filled by the admin review (SMW-105)
+    // Review columns, filled by the admin review (SMW-105). Comma-separated RejectionReason codes
     @Column(name = "rejection_reason", length = 500)
     private String rejectionReason;
+
+    // Optional text from the admin
+    @Column(name = "rejection_note", length = 500)
+    private String rejectionNote;
 
     @Column(name = "reviewed_at")
     private Instant reviewedAt;

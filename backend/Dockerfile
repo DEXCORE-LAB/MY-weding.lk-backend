@@ -17,6 +17,9 @@ RUN groupadd --system spring && useradd --system --gid spring --no-create-home s
 COPY --from=build /app/target/*.jar app.jar
 RUN chown spring:spring app.jar
 
+# A new volume copies this owner, so the app user can write
+RUN mkdir private-documents && chown spring:spring private-documents
+
 USER spring
 EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "app.jar"]

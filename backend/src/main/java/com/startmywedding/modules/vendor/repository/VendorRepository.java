@@ -2,6 +2,8 @@ package com.startmywedding.modules.vendor.repository;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 
 import org.springframework.data.domain.Page;
@@ -14,6 +16,7 @@ import org.springframework.data.repository.query.Param;
 import com.startmywedding.modules.vendor.entity.District;
 import com.startmywedding.modules.vendor.entity.Vendor;
 import com.startmywedding.modules.vendor.entity.VendorCategory;
+import com.startmywedding.modules.vendor.entity.VendorStatus;
 
 /**
  * Only the vendor module uses this.
@@ -63,6 +66,18 @@ public interface VendorRepository extends JpaRepository<Vendor, Long> {
     Optional<Vendor> findApprovedById(@Param("id") Long id);
 
     Optional<Vendor> findByUserId(Long userId);
+
+    // Any status, for the admin application list (SMW-105); category in the same query
+    @Query("select v from Vendor v join fetch v.category where v.id in :ids")
+    List<Vendor> findWithCategoryByIdIn(@Param("ids") Collection<Long> ids);
+
+    // Admin review (SMW-105). Returns 0 if the vendor isn't PENDING (e.g. SUSPENDED)
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("""
+            update Vendor v set v.status = :status, v.updatedAt = :now
+            where v.id = :id and v.status = com.startmywedding.modules.vendor.entity.VendorStatus.PENDING
+            """)
+    int reviewIfPending(@Param("id") Long id, @Param("status") VendorStatus status, @Param("now") Instant now);
 
     // SMW-96 re-apply: category_id is updatable=false, so it only changes here and only while REJECTED.
     // Flushes before and clears after, so reload the vendor afterwards. Returns 0 if not REJECTED.

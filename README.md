@@ -107,6 +107,8 @@ message text (messages may change). The key is left out when there is no code.
 | POST `/api/v1/auth/login`, `/refresh` | 403 | `VENDOR_REJECTED` | vendor application rejected; register again to re-apply |
 | POST `/api/v1/vendor-applications` | 401 | `APPLICATION_TOKEN_INVALID` | `X-Vendor-Application-Token` missing, wrong, expired or already used, or the account isn't waiting for an application |
 | POST `/api/v1/vendor-applications` | 409 | `VENDOR_APPLICATION_NOT_ALLOWED` | the vendor already has a profile that is pending, approved or suspended |
+| POST `/api/v1/admin/vendor-applications/{id}/approve`, `/reject` | 409 | `APPLICATION_ALREADY_REVIEWED` | already approved or rejected, or another admin was first; reload the application |
+| POST `/api/v1/admin/vendor-applications/{id}/approve`, `/reject` | 409 | `VENDOR_STATUS_CONFLICT` | the vendor or the account isn't waiting for a review (bad data); nothing is changed |
 | Any upload (incl. POST `/api/v1/vendor-applications`) | 413 | `FILE_TOO_LARGE` | file over the size limit (10 MB per file, 12 MB per request) |
 
 Other errors (e.g. 409 "Email already registered", 403 "Account is disabled") have no `code`.
@@ -129,6 +131,38 @@ Public, no login: the vendor sends the `applicationToken` from `/auth/verify-ema
 
 Success is `201 {"applicationId": 12, "status": "PENDING"}`.
 
+### Admin: vendor applications (`/api/v1/admin/vendor-applications`)
+
+Needs an `ADMIN` access token: 401 without a login, 403 for other roles.
+
+- GET `/api/v1/admin/vendor-applications` lists applications, newest first. Optional `status`
+  (`PENDING`, `APPROVED`, `REJECTED`; leave it out for all), `page` (from 0) and `size` (1 to 50,
+  default 20).
+- GET `/api/v1/admin/vendor-applications/{id}` returns one application with the vendor's details and
+  `previousApplications`. 404 if it doesn't exist.
+- GET `/api/v1/admin/vendor-applications/{id}/proof` streams the PDF (`application/pdf`, inline).
+  404 if the application is unknown, has no PDF, or the file is missing. A plain link or
+  `<iframe src>` can't send the token and gets 401: use `fetch` with the token, then open a blob URL.
+- POST `/api/v1/admin/vendor-applications/{id}/approve` (no body) and
+  POST `/api/v1/admin/vendor-applications/{id}/reject` with
+  `{"reasons": ["DOCUMENT_UNCLEAR"], "note": "optional, max 500"}` answer
+  `200 {"id": 12, "status": "APPROVED", "reviewedAt": "..."}`. At least one reason is needed, and
+  `OTHER` needs a note (400 `fieldErrors` on `reasons` / `note`).
+- After the review is saved, the vendor gets an email: "approved" with a link to
+  `<FRONTEND_URL>/login`, or "not approved" with the text of each reason, the note and a link to
+  `<FRONTEND_URL>/register/vendor` to apply again. A failed email is only logged (with the
+  application id) and never turns the 200 into an error.
+- `hasProof` says whether a PDF was sent. The storage key is never in a response.
+- `rejectionReasons` are codes: `DOCUMENT_UNCLEAR`, `DOCUMENT_INVALID`, `SOCIAL_LINK_NOT_BUSINESS`,
+  `DETAILS_MISMATCH`, `OTHER`.
+
+#### Known limits
+
+- Old applications show the vendor's **current** business details (name, category, district, ...):
+  a re-apply overwrites them. The link, PDF and review result are kept per application.
+- Approving also accepts the PDF: the vendor gets the "Verified" badge. If the PDF is bad, reject the
+  application, even when the social link is fine.
+
 ### Public vendor responses (GET `/api/v1/vendors`, `/api/v1/vendors/{id}`)
 
 Both return only `APPROVED` vendors. Trust details are never made up:
@@ -139,10 +173,21 @@ Both return only `APPROVED` vendors. Trust details are never made up:
   "no data" and hide that part.
 - There is no orders field yet (bookings aren't built). Hide "successful orders".
 
+## Tests
+
+Testcontainers tests start their own MySQL/MongoDB, so stop the dev databases first on an 8 GB PC:
+
+```powershell
+cd backend
+.\mvnw.cmd test "-DargLine=-Xmx256m -XX:TieredStopAtLevel=1"
+```
+
+`src/test/resources/spring.properties` keeps at most 4 Spring test contexts in memory (default 32), so the whole suite fits in that 256 MB heap.
+
 ## Useful commands
 
 ```bash
 docker compose logs -f backend   # follow backend logs
 docker compose down              # stop containers, keep data
-docker compose down -v           # stop and DELETE all MySQL and MongoDB data
+docker compose down -v           # stop and DELETE all MySQL and MongoDB data and the private documents (vendor PDFs)
 ```

@@ -5,11 +5,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.nio.file.Path;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.context.annotation.UserConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 
 // Only the private document config, no web or DB
+@ExtendWith(OutputCaptureExtension.class)
 class PrivateDocumentConfigTest {
 
     @TempDir
@@ -31,6 +35,17 @@ class PrivateDocumentConfigTest {
                             .isInstanceOf(LocalPrivateDocumentStorage.class);
                     assertThat(privateDir).doesNotExist();
                 });
+    }
+
+    @Test
+    void logsTheFullFolderPathOnce(CapturedOutput output) {
+        // A relative folder, like the default
+        Path fullPath = Path.of("private-documents").toAbsolutePath();
+
+        runner.withPropertyValues("app.private-documents.root-dir=private-documents")
+                .run(context -> assertThat(context).hasNotFailed());
+
+        assertThat(output).containsOnlyOnce("Private documents folder: " + fullPath);
     }
 
     @Test
