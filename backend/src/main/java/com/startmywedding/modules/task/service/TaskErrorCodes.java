@@ -1,6 +1,6 @@
 package com.startmywedding.modules.task.service;
 
-// Machine-readable ErrorResponse.code values for couple tasks (SMW-107)
+// Machine-readable ErrorResponse.code values for couple tasks and budget (SMW-107)
 public final class TaskErrorCodes {
 
     // The task has an active package (set and not CANCELLED)
@@ -26,6 +26,14 @@ public final class TaskErrorCodes {
     // External fields sent with a status other than EXTERNAL_VENDOR
     public static final String EXTERNAL_VENDOR_FIELDS_NOT_ALLOWED = "EXTERNAL_VENDOR_FIELDS_NOT_ALLOWED";
     public static final String FIELDS_NOT_ALLOWED_MESSAGE = "External vendor details are only for EXTERNAL_VENDOR";
+
+    // Same name as another of the couple's categories (ignoring case and outer spaces), 409
+    public static final String BUDGET_CATEGORY_NAME_TAKEN = "BUDGET_CATEGORY_NAME_TAKEN";
+    public static final String NAME_TAKEN_MESSAGE = "You already have a budget category with this name";
+
+    // Deleting a category that still has expenses
+    public static final String CATEGORY_HAS_EXPENSES = "CATEGORY_HAS_EXPENSES";
+    public static final String HAS_EXPENSES_MESSAGE = "This category has expenses. Move or delete them first.";
 
     public static final String TASK_NOT_FOUND = "Task not found";
     public static final String BUDGET_CATEGORY_NOT_FOUND = "Budget category not found";

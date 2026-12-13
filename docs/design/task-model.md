@@ -256,6 +256,19 @@ editing a package later doesn't change the couple's budget.
 External prices still count after the task is COMPLETED, like marketplace prices count until
 CANCELLED. Otherwise completing an external task would drop its cost from the budget.
 
+### Budget endpoints (SMW-107 step 6)
+- `GET /api/v1/couple/budget` → `{totalBudget}`, `null` while it isn't set.
+- `PUT /api/v1/couple/budget` `{totalBudget}` (required, `>= 0`, 2 decimals) creates the row or
+  updates it. Once set it can't go back to "not set" (LP, 10.14).
+- Two PUTs at once for a new couple: both try to insert, the unique key `uk_couple_budget_couple`
+  lets one win, and the other reads the winner's row and updates it. Both get 200, there's still
+  one row, the last write wins. To make that retry possible, setting the total runs without one
+  big transaction (each repository call has its own, like `ensureDefaults`).
+- `GET /api/v1/couple/budget/categories` (by display order, then id), `POST` (201), `PUT /{id}`,
+  `DELETE /{id}` (204). Name: required, max 60 as sent, trimmed before saving. `plannedAmount`:
+  `>= 0`, 2 decimals, 0 when left out on POST, required on PUT. `displayOrder` left out: at the
+  end on POST, unchanged on PUT. Response: `id, name, plannedAmount, displayOrder` (LP, 10.15).
+
 ## 5. Default tasks and budget categories
 
 ### Categories (`budget_category_template`, 13)
@@ -342,7 +355,12 @@ Templates 1–23 come from the SMW-65 seed; SMW-107 adds the budget category cod
   vendor category matches the task's category.
 - A category that still has expenses can't be deleted: 400 `CATEGORY_HAS_EXPENSES` (move or
   delete the expenses first). Tasks in a deleted category become uncategorised
-  (`ON DELETE SET NULL`).
+  (`ON DELETE SET NULL`). The delete locks the category row first, then checks for expenses, so
+  an expense added at the same moment either waits and then fails, or is seen by the check; the
+  CASCADE never removes it silently.
+- Category names: the service trims and checks first (409 `BUDGET_CATEGORY_NAME_TAKEN`; renaming
+  a category to its own name or changing its case is fine). If two requests slip past the check
+  at once, the unique key error on `uk_budget_category_couple_name` becomes the same 409.
 
 ### Ownership
 Every query filters by the logged-in couple's id. An id of another couple, in the URL or in the
@@ -469,3 +487,8 @@ SMW-107 (after `V202612121800`):
 13. Category lock: changing `vendor_category_id` on a task with an active selected package gives
     400 `TASK_CATEGORY_LOCKED`; the same value is fine. With the package lookup later, linking a
     package checks that its vendor category matches the task's.
+14. The total budget can't go back to "not set". Once set, it can only be changed, down to 0 at the
+    lowest. There's no `DELETE /budget`, and a PUT with a null total is a 400.
+15. `BudgetCategoryResponse` is `id, name, plannedAmount, displayOrder` only (no `hasExpenses`).
+    SMW-108 uses each category's spent from the summary to warn or disable Delete; 400
+    `CATEGORY_HAS_EXPENSES` stays as the safety net.
