@@ -269,6 +269,22 @@ CANCELLED. Otherwise completing an external task would drop its cost from the bu
   `>= 0`, 2 decimals, 0 when left out on POST, required on PUT. `displayOrder` left out: at the
   end on POST, unchanged on PUT. Response: `id, name, plannedAmount, displayOrder` (LP, 10.15).
 
+### Expense endpoints (SMW-107 step 7)
+- `GET /api/v1/couple/budget/expenses?categoryId=&page=0&size=20` → `PageResponse` (size 1–50).
+  Order: `paid_on DESC, id DESC` (MySQL puts undated expenses last; the newest added first within
+  a day). A `categoryId` of another couple, or unknown, gives 404 (not an empty page).
+- `GET /{id}`, `POST` (201), `PUT /{id}` (full replace: `paidOn` / `note` left out are cleared; the
+  category may change to another of the couple's own), `DELETE /{id}` (204). Another couple's
+  expense: 404.
+- Body: `budgetCategoryId` (required, the couple's own, else 404), `title` (required, max 120,
+  trimmed), `amount` (> 0, 2 decimals), `paidOn` (optional, future dates allowed, LP 10.16), `note`
+  (optional, max 500, trimmed, blank = null). Response: `id, budgetCategoryId, title, amount,
+  paidOn, note`.
+- POST/PUT read the target category with a shared row lock (`FOR SHARE`). An expense racing a
+  category delete waits, then finds no category: 404 "Budget category not found". If the expense
+  locks first, the delete waits and then sees it (400 `CATEGORY_HAS_EXPENSES`). A foreign key error
+  on `fk_expense_category` is also turned into that 404, as a safety net.
+
 ## 5. Default tasks and budget categories
 
 ### Categories (`budget_category_template`, 13)
@@ -361,6 +377,8 @@ Templates 1–23 come from the SMW-65 seed; SMW-107 adds the budget category cod
 - Category names: the service trims and checks first (409 `BUDGET_CATEGORY_NAME_TAKEN`; renaming
   a category to its own name or changing its case is fine). If two requests slip past the check
   at once, the unique key error on `uk_budget_category_couple_name` becomes the same 409.
+- An expense added while its category is being deleted gives 404 "Budget category not found"
+  (shared row lock on POST/PUT, see 4), never 409 or 500.
 
 ### Ownership
 Every query filters by the logged-in couple's id. An id of another couple, in the URL or in the
@@ -492,3 +510,5 @@ SMW-107 (after `V202612121800`):
 15. `BudgetCategoryResponse` is `id, name, plannedAmount, displayOrder` only (no `hasExpenses`).
     SMW-108 uses each category's spent from the summary to warn or disable Delete; 400
     `CATEGORY_HAS_EXPENSES` stays as the safety net.
+16. Expense `paid_on` may be in the future and counts in spent right away (the remaining budget
+    is the same either way). No date check.

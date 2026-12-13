@@ -37,6 +37,7 @@ public final class TaskErrorCodes {
 
     public static final String TASK_NOT_FOUND = "Task not found";
     public static final String BUDGET_CATEGORY_NOT_FOUND = "Budget category not found";
+    public static final String EXPENSE_NOT_FOUND = "Expense not found";
 
     private TaskErrorCodes() {
     }

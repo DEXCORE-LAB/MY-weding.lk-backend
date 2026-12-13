@@ -36,6 +36,12 @@ public interface BudgetCategoryRepository extends JpaRepository<BudgetCategory, 
     Optional<BudgetCategory> findForUpdateByIdAndCoupleUserId(@Param("id") Long id,
             @Param("coupleUserId") Long coupleUserId);
 
+    // Shared lock for adding an expense: a category delete waits for it, or it waits for the delete.
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    @Query("select c from BudgetCategory c where c.id = :id and c.coupleUserId = :coupleUserId")
+    Optional<BudgetCategory> findForShareByIdAndCoupleUserId(@Param("id") Long id,
+            @Param("coupleUserId") Long coupleUserId);
+
     // 0 when the couple has no categories, so a new one without an order goes to the end.
     @Query("select coalesce(max(c.displayOrder), 0) from BudgetCategory c where c.coupleUserId = :coupleUserId")
     int findMaxDisplayOrder(@Param("coupleUserId") Long coupleUserId);
