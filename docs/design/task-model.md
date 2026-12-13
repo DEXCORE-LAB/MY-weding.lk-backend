@@ -188,7 +188,7 @@ flow.
 | AWAITING_PAYMENT | NO_VENDOR | Couple or vendor cancels before the advance is paid (either side, any time) | Booking calls the task service. Clears the package and price |
 | AWAITING_PAYMENT | NO_VENDOR | Booking expires (not paid in time) or another couple paid first for that date | Booking calls the task service. Clears the package and price. After an expiry the couple can only switch to EXTERNAL_VENDOR (see below) |
 | AWAITING_PAYMENT | CONFIRMED | Advance paid successfully | Payment publishes `PaymentSucceededEvent`, the task module listens. Booking sets `selected_price` to the agreed price |
-| CONFIRMED | CANCELLED | Couple cancels, or an admin approves the vendor's cancellation (support ticket) | Booking calls the task service. Package and price are kept for history |
+| CONFIRMED | CANCELLED | Couple cancels, or an admin approves the vendor's cancellation (support ticket) | Booking calls the task service. Package and price stay on the task until the couple moves it back to NO_VENDOR. The booking history lives in the booking module, not on the task |
 
 - Other modules never use the task repository or entity (architecture rule 1). They call
   `TaskService` or publish an event.
@@ -217,7 +217,7 @@ LP approves) sets `selected_vendor_package_id` and the `selected_price` snapshot
 | Total budget | `couple_budget.total_budget` | Set by the couple, `>= 0` |
 | Planned per category | `budget_category.planned_amount` | Set by the couple, `>= 0`. The sum MAY be more than the total budget |
 | Spent | Not stored | Sum of the couple's `expense.amount` |
-| Package commitments | Not stored | `selected_price` of every task with a package except CANCELLED |
+| Package commitments | Not stored | `selected_price` of every task with a package except CANCELLED (a cancelled task's price never counts) |
 | External vendor commitments | Not stored | `external_price` of every task with an external vendor (`external_vendor_name` set: EXTERNAL_VENDOR or COMPLETED) |
 | Remaining | Not stored | total − spent − package commitments − external vendor commitments. Can go below 0 |
 | Unallocated | Not stored | total − sum of planned amounts. Can go below 0 (not blocked) |
@@ -296,6 +296,11 @@ Templates 1–23 come from the SMW-65 seed; SMW-107 adds the budget category cod
   registration (registration code is not touched). Every couple task/budget endpoint calls
   `ensureDefaults(coupleId)` first. It's one indexed lookup of the marker, and running it before
   writes too means a category the couple adds first can't clash with a default name later.
+- `ensureDefaults` is called from the CONTROLLER, before any `@Transactional` service method,
+  never from inside one. It's `@Transactional(propagation = NEVER)`, so Spring refuses to run it
+  inside a transaction. Inside one, a duplicate marker would mark the caller's transaction
+  rollback-only, and under MySQL REPEATABLE READ the caller's snapshot could miss the new rows
+  (the first list would come back empty).
 - If there's no `couple_planning_setup` row, one transaction inserts the marker, then the 13
   categories, then the 25 tasks (`is_default = TRUE`, each `budget_category_id` mapped from its
   template's code to the new category's id). Planned amounts start at 0.
@@ -308,9 +313,16 @@ Templates 1–23 come from the SMW-65 seed; SMW-107 adds the budget category cod
 
 ### Rules
 - Couples can add their own tasks (`is_default = FALSE`) and categories.
-- Couples can delete any task, defaults included, except tasks in AWAITING_PAYMENT or CONFIRMED.
-  Those must be cancelled first: 400 `TASK_DELETE_NOT_ALLOWED`. AWAITING_VENDOR tasks can be
-  deleted for now (see 8).
+- An "active selected package" means `selected_vendor_package_id` is set AND the status is not
+  CANCELLED.
+- Couples can delete any task, defaults included, except a task with an active selected package:
+  400 `TASK_DELETE_NOT_ALLOWED`. A CANCELLED task that still has its package CAN be deleted.
+  (Replaces the older "AWAITING_PAYMENT or CONFIRMED can't be deleted" rule, LP 13 Dec.)
+- Category lock: changing `vendor_category_id` on a task with an active selected package gives
+  400 `TASK_CATEGORY_LOCKED`. Sending the same value is fine. A CANCELLED task's category can be
+  changed.
+- Later, with the package lookup: linking a package to a task must check that the package's
+  vendor category matches the task's category.
 - A category that still has expenses can't be deleted: 400 `CATEGORY_HAS_EXPENSES` (move or
   delete the expenses first). Tasks in a deleted category become uncategorised
   (`ON DELETE SET NULL`).
@@ -376,9 +388,10 @@ SMW-107 (after `V202612121800`):
 
 ## 8. Open questions (Sprint 2)
 
-- A couple may delete an AWAITING_VENDOR task, but the booking will point to it with `task_id`.
-  What should `booking.task_id` do then: ON DELETE CASCADE, or should the task service cancel the
-  booking request first? To agree with Member 2.
+- Booking sets the package when the request is sent, so AWAITING_VENDOR tasks have an active
+  package and can't be deleted. But a CANCELLED task with a package can be deleted while a booking
+  still points to it with `task_id`. What should `booking.task_id` do then (ON DELETE SET NULL,
+  CASCADE, ...)? To agree with Member 2.
 - Undo of COMPLETED for tasks with a marketplace package: rules come with the booking flow.
 
 ## 9. Decisions (LP, 27 Nov)
@@ -401,8 +414,8 @@ SMW-107 (after `V202612121800`):
 - All status changes go through one `TaskService` method. Booking stores `task_id` (Long + FK)
   and calls it in Sprint 2.
 - A couple can have several tasks in the same category. No unique constraint.
-- Templates: the 16 vendor tasks plus tasks without a vendor. Couples can delete any task except
-  AWAITING_PAYMENT or CONFIRMED ones (cancel first).
+- Templates: the 16 vendor tasks plus tasks without a vendor. ~~Couples can delete any task except
+  AWAITING_PAYMENT or CONFIRMED ones (cancel first).~~ Replaced on 13 Dec, see 10.11.
 - CANCELLED → NO_VENDOR is allowed after a couple cancel and after an admin-approved vendor cancel.
 - Before payment either side can cancel at any time (AWAITING_VENDOR / AWAITING_PAYMENT → NO_VENDOR).
 - After an unpaid expiry (14 days before the wedding) only EXTERNAL_VENDOR is possible for that
@@ -426,3 +439,12 @@ SMW-107 (after `V202612121800`):
 9. Duplicate category name (per couple, case-insensitive, trimmed): 409 with a code, using the
    existing `DuplicateResourceException(message, code)`.
 10. Paged expenses use `PageResponse`. Another couple's id, in the URL or the body: 404.
+11. Delete: only a task with an active selected package (package set, status not CANCELLED) is
+    blocked, 400 `TASK_DELETE_NOT_ALLOWED`. Default tasks and CANCELLED tasks can be deleted.
+12. CANCELLED tasks: the couple can move them back to NO_VENDOR, which clears
+    `selected_vendor_package_id` and `selected_price` so they can pick another vendor. The task
+    keeps no booking history (that lives in the booking module later). A cancelled task's price
+    never counts in the commitments.
+13. Category lock: changing `vendor_category_id` on a task with an active selected package gives
+    400 `TASK_CATEGORY_LOCKED`; the same value is fine. With the package lookup later, linking a
+    package checks that its vendor category matches the task's.

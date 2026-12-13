@@ -9,6 +9,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import com.startmywedding.modules.task.entity.Task;
+import com.startmywedding.modules.task.entity.TaskStatus;
 
 /**
  * Only the task module uses this. Other modules go through the task service.
@@ -17,6 +18,13 @@ public interface TaskRepository extends JpaRepository<Task, Long> {
 
     // Id breaks ties, since two tasks can share a display order.
     List<Task> findByCoupleUserIdOrderByDisplayOrderAscIdAsc(Long coupleUserId);
+
+    // Same order, one status only.
+    List<Task> findByCoupleUserIdAndStatusOrderByDisplayOrderAscIdAsc(Long coupleUserId, TaskStatus status);
+
+    // 0 when the couple has no tasks, so a new task without an order goes to the end.
+    @Query("select coalesce(max(t.displayOrder), 0) from Task t where t.coupleUserId = :coupleUserId")
+    int findMaxDisplayOrder(@Param("coupleUserId") Long coupleUserId);
 
     // Marketplace prices count for every task with a package, except CANCELLED ones.
     @Query("""

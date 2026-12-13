@@ -1,0 +1,24 @@
+package com.startmywedding.modules.task.service;
+
+// Machine-readable ErrorResponse.code values for couple tasks (SMW-107)
+public final class TaskErrorCodes {
+
+    // The task has an active package (set and not CANCELLED)
+    public static final String TASK_DELETE_NOT_ALLOWED = "TASK_DELETE_NOT_ALLOWED";
+    public static final String DELETE_NOT_ALLOWED_MESSAGE = "This task has a vendor package. Cancel the booking first.";
+
+    // Changing the vendor category of a task with an active package
+    public static final String TASK_CATEGORY_LOCKED = "TASK_CATEGORY_LOCKED";
+    public static final String CATEGORY_LOCKED_MESSAGE =
+            "The vendor category can't change while the task has a vendor package";
+
+    // Not in the active vendor categories
+    public static final String UNKNOWN_VENDOR_CATEGORY = "UNKNOWN_VENDOR_CATEGORY";
+    public static final String UNKNOWN_VENDOR_CATEGORY_MESSAGE = "Unknown vendor category";
+
+    public static final String TASK_NOT_FOUND = "Task not found";
+    public static final String BUDGET_CATEGORY_NOT_FOUND = "Budget category not found";
+
+    private TaskErrorCodes() {
+    }
+}
