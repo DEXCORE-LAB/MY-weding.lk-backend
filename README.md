@@ -173,6 +173,17 @@ Both return only `APPROVED` vendors. Trust details are never made up:
   "no data" and hide that part.
 - There is no orders field yet (bookings aren't built). Hide "successful orders".
 
+## Tests
+
+Testcontainers tests start their own MySQL/MongoDB, so stop the dev databases first on an 8 GB PC:
+
+```powershell
+cd backend
+.\mvnw.cmd test "-DargLine=-Xmx256m -XX:TieredStopAtLevel=1"
+```
+
+`src/test/resources/spring.properties` keeps at most 4 Spring test contexts in memory (default 32), so the whole suite fits in that 256 MB heap.
+
 ## Useful commands
 
 ```bash
