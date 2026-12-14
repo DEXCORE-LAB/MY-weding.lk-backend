@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.List;
+import java.util.Objects;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -227,6 +229,43 @@ class TaskRepositoryTest {
     }
 
     @Test
+    void anotherCouplesTaskIsNotFound() {
+        Long coupleId = insertUser("COUPLE");
+        Task task = taskRepository.saveAndFlush(newTask(coupleId, "Buy the rings", TaskStatus.NO_VENDOR));
+
+        assertThat(taskRepository.findByIdAndCoupleUserId(task.getId(), coupleId)).isPresent();
+        assertThat(taskRepository.findByIdAndCoupleUserId(task.getId(), insertUser("COUPLE"))).isEmpty();
+    }
+
+    @Test
+    void budgetSumsPerCategoryFollowTheBudgetRules() {
+        Long coupleId = insertUser("COUPLE");
+        Long food = insertBudgetCategory(coupleId, "Catering & cake");
+        Long transport = insertBudgetCategory(coupleId, "Transport");
+        Long packageId = insertPackage(categoryId("CATERER"));
+        taskRepository.saveAndFlush(inCategory(selected(coupleId, packageId, TaskStatus.CONFIRMED, "200000.00"), food));
+        taskRepository.saveAndFlush(inCategory(selected(coupleId, packageId, TaskStatus.AWAITING_VENDOR, "50000.00"), food));
+        // Cancelled bookings don't count
+        taskRepository.saveAndFlush(inCategory(selected(coupleId, packageId, TaskStatus.CANCELLED, "90000.00"), food));
+        // No category: shows up under a null id
+        taskRepository.saveAndFlush(selected(coupleId, packageId, TaskStatus.CONFIRMED, "10000.00"));
+        taskRepository.saveAndFlush(inCategory(external(coupleId, TaskStatus.EXTERNAL_VENDOR, "25000.00"), transport));
+        taskRepository.saveAndFlush(inCategory(external(coupleId, TaskStatus.COMPLETED, "5000.00"), transport));
+        // Another couple's tasks don't count
+        Long otherCouple = insertUser("COUPLE");
+        taskRepository.saveAndFlush(selected(otherCouple, packageId, TaskStatus.CONFIRMED, "999.00"));
+
+        List<CategoryAmount> selected = taskRepository.sumSelectedPricesByCategory(coupleId);
+        assertThat(selected).hasSize(2);
+        assertThat(totalFor(selected, food)).isEqualByComparingTo("250000.00");
+        assertThat(totalFor(selected, null)).isEqualByComparingTo("10000.00");
+
+        List<CategoryAmount> external = taskRepository.sumExternalPricesByCategory(coupleId);
+        assertThat(external).hasSize(1);
+        assertThat(totalFor(external, transport)).isEqualByComparingTo("30000.00");
+    }
+
+    @Test
     void deletingTheUserDeletesTheirTasks() {
         Long coupleId = insertUser("COUPLE");
         taskRepository.saveAndFlush(newTask(coupleId, "Buy the rings", TaskStatus.NO_VENDOR));
@@ -301,6 +340,31 @@ class TaskRepositoryTest {
         task.setSelectedVendorPackageId(packageId);
         task.setSelectedPrice(new BigDecimal(price));
         return task;
+    }
+
+    // Plain SQL keeps this test about the task table.
+    private Long insertBudgetCategory(Long coupleId, String name) {
+        entityManager.createNativeQuery("""
+                insert into budget_category (couple_user_id, name, created_at, updated_at)
+                values (:coupleId, :name, now(6), now(6))
+                """)
+                .setParameter("coupleId", coupleId)
+                .setParameter("name", name)
+                .executeUpdate();
+        return lastInsertId();
+    }
+
+    private static Task inCategory(Task task, Long budgetCategoryId) {
+        task.setBudgetCategoryId(budgetCategoryId);
+        return task;
+    }
+
+    private static BigDecimal totalFor(List<CategoryAmount> amounts, Long budgetCategoryId) {
+        return amounts.stream()
+                .filter(a -> Objects.equals(a.getBudgetCategoryId(), budgetCategoryId))
+                .findFirst()
+                .orElseThrow()
+                .getTotal();
     }
 
     private Task external(Long coupleId, TaskStatus status, String price) {
