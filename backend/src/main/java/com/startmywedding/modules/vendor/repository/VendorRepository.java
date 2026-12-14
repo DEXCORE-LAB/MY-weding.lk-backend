@@ -9,6 +9,7 @@ import java.util.Optional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -17,6 +18,8 @@ import com.startmywedding.modules.vendor.entity.District;
 import com.startmywedding.modules.vendor.entity.Vendor;
 import com.startmywedding.modules.vendor.entity.VendorCategory;
 import com.startmywedding.modules.vendor.entity.VendorStatus;
+
+import jakarta.persistence.LockModeType;
 
 /**
  * Only the vendor module uses this.
@@ -88,4 +91,9 @@ public interface VendorRepository extends JpaRepository<Vendor, Long> {
             """)
     int changeCategoryIfRejected(@Param("id") Long id, @Param("category") VendorCategory category,
                                  @Param("now") Instant now);
+
+    // SMW-109: locks the vendor row (select ... for update) so two package creates can't both pass the limit
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select v from Vendor v join fetch v.category where v.userId = :userId")
+    Optional<Vendor> findByUserIdForUpdate(@Param("userId") Long userId);
 }
