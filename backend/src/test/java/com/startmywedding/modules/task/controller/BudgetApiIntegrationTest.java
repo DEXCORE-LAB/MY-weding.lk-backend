@@ -57,6 +57,7 @@ import com.startmywedding.common.security.SecurityErrorHandler;
 import com.startmywedding.modules.task.service.BudgetService;
 import com.startmywedding.modules.task.service.PlanningSetupService;
 import com.startmywedding.modules.task.service.TaskErrorCodes;
+import com.startmywedding.modules.vendor.service.PackageLookupService;
 import com.startmywedding.modules.vendor.service.VendorQueryService;
 
 /**
@@ -67,7 +68,7 @@ import com.startmywedding.modules.vendor.service.VendorQueryService;
 @WebMvcTest({ BudgetController.class, BudgetCategoryController.class })
 @AutoConfigureDataJpa
 @Import({ SecurityConfig.class, JwtService.class, SecurityErrorHandler.class, JpaConfig.class,
-        VendorQueryService.class })
+        VendorQueryService.class, PackageLookupService.class })
 @TestPropertySource(properties = "jwt.secret=" + TaskControllerTest.TEST_SECRET)
 @Testcontainers(disabledWithoutDocker = true)
 class BudgetApiIntegrationTest {
