@@ -109,6 +109,10 @@ message text (messages may change). The key is left out when there is no code.
 | POST `/api/v1/vendor-applications` | 409 | `VENDOR_APPLICATION_NOT_ALLOWED` | the vendor already has a profile that is pending, approved or suspended |
 | POST `/api/v1/admin/vendor-applications/{id}/approve`, `/reject` | 409 | `APPLICATION_ALREADY_REVIEWED` | already approved or rejected, or another admin was first; reload the application |
 | POST `/api/v1/admin/vendor-applications/{id}/approve`, `/reject` | 409 | `VENDOR_STATUS_CONFLICT` | the vendor or the account isn't waiting for a review (bad data); nothing is changed |
+| Any `/api/v1/vendor/packages` endpoint | 403 | `VENDOR_NOT_APPROVED` | the vendor isn't approved (e.g. suspended) or has no vendor profile |
+| POST `/api/v1/vendor/packages` | 400 | `PACKAGE_LIMIT_REACHED` | already at the limit of public packages (drafts and unpublished count) |
+| PUT `/api/v1/vendor/packages/{id}` | 400 | `PACKAGE_EDIT_LIMIT_REACHED` | already edited 2 times this calendar month (Asia/Colombo) |
+| PUT, DELETE `/api/v1/vendor/packages/{id}` | 400 | `PACKAGE_LOCKED` | the package has a confirmed booking |
 | Any upload (incl. POST `/api/v1/vendor-applications`) | 413 | `FILE_TOO_LARGE` | file over the size limit (10 MB per file, 12 MB per request) |
 
 Other errors (e.g. 409 "Email already registered", 403 "Account is disabled") have no `code`.
@@ -172,6 +176,136 @@ Both return only `APPROVED` vendors. Trust details are never made up:
 - `averageRating` is `null` and `reviewCount` is `0` until reviews exist. Treat null / 0 as
   "no data" and hide that part.
 - There is no orders field yet (bookings aren't built). Hide "successful orders".
+
+### Packages (SMW-109)
+
+| Endpoint | Who | Success |
+|---|---|---|
+| GET `/api/v1/vendor/packages` | approved `VENDOR` | 200, all my packages (every status, not deleted ones) |
+| POST `/api/v1/vendor/packages` | approved `VENDOR` | 201, the new package as `DRAFT` |
+| GET `/api/v1/vendor/packages/{id}` | approved `VENDOR` | 200 |
+| PUT `/api/v1/vendor/packages/{id}` | approved `VENDOR` | 200 |
+| DELETE `/api/v1/vendor/packages/{id}` | approved `VENDOR` | 204, no body (soft delete) |
+| POST `/api/v1/vendor/packages/{id}/publish` | approved `VENDOR` | 200, no request body needed |
+| POST `/api/v1/vendor/packages/{id}/unpublish` | approved `VENDOR` | 200, no request body needed |
+| GET `/api/v1/vendors/packages?ids=6,8` | everyone, token optional | 200, compare 1 to 4 packages |
+| GET `/api/v1/couple/packages` | `COUPLE` | 200, private packages made for me |
+
+Except for compare: 401 without a valid token, 403 (no `code`) for another role. Vendor endpoints also
+answer 403 `VENDOR_NOT_APPROVED` when the vendor isn't approved, e.g. suspended while logged in.
+Another vendor's package is always 404 "Package not found", the same as an unknown id.
+
+#### Create and edit
+
+POST body for a public package:
+
+```json
+{
+  "name": "Full Day Coverage",
+  "description": "From the bride's dressing to the going away",
+  "price": 85000,
+  "advancePercent": 15,
+  "visibility": "PUBLIC",
+  "attributes": { "coverage_hours": "8", "album_included": "true" }
+}
+```
+
+For a private package send `"visibility": "PRIVATE"` and `"coupleUserId": 12`. PUT takes the same body
+without `visibility` and `coupleUserId` (they can't change) and replaces everything: an attribute you
+leave out is removed.
+
+- `name`: required, max 120. `description`: optional, max 2000. `price`: total in LKR, above 0, max 2
+  decimals. `advancePercent`: whole number, 10 to 20.
+- `attributes`: keys from `/api/v1/categories` for the vendor's own category, values always as text.
+- Wrong fields give 400 with `fieldErrors`, e.g. `price`, `coupleUserId` or `attributes.coverage_hours`.
+
+This is the 201 answer. The other vendor endpoints (except DELETE) use the same shape; the list is an array of it:
+
+```json
+{
+  "id": 41,
+  "name": "Full Day Coverage",
+  "description": "From the bride's dressing to the going away",
+  "price": 85000,
+  "advancePercent": 15,
+  "visibility": "PUBLIC",
+  "coupleUserId": null,
+  "status": "DRAFT",
+  "locked": false,
+  "displayOrder": 2,
+  "editsLeftThisMonth": null,
+  "attributes": [
+    { "key": "coverage_hours", "label": "Coverage", "dataType": "INTEGER", "unit": "hours", "value": "8" },
+    { "key": "album_included", "label": "Album included", "dataType": "BOOLEAN", "unit": null, "value": "true" }
+  ],
+  "createdAt": "2026-12-15T09:26:06.508114Z",
+  "updatedAt": "2026-12-15T09:26:06.508114Z"
+}
+```
+
+`status` is `DRAFT`, `PUBLISHED` or `UNPUBLISHED`. `editsLeftThisMonth` is `null` when edits don't count.
+
+#### Compare and the couple's private packages
+
+Both answer with a list of this shape (a couple without private packages gets `[]`):
+
+```json
+[
+  {
+    "id": 8,
+    "vendorId": 5,
+    "vendorBusinessName": "Demo Frame and Light Photography",
+    "categoryCode": "PHOTOGRAPHER",
+    "name": "Coastal Package",
+    "description": null,
+    "price": 120000.00,
+    "advancePercent": 15,
+    "privatePackage": false,
+    "attributes": [
+      { "key": "coverage_hours", "label": "Coverage", "dataType": "INTEGER", "unit": "hours", "value": "8" }
+    ]
+  }
+]
+```
+
+#### Rules
+
+- **Package limit:** 3 public packages on the Free plan (6 on Pro, not built yet). Drafts and unpublished
+  ones count; private and deleted ones don't. Over the limit: 400 `PACKAGE_LIMIT_REACHED`.
+- **Edits:** 2 per package per calendar month (Asia/Colombo), then 400 `PACKAGE_EDIT_LIMIT_REACHED`.
+  Editing a draft or a private package doesn't count, and neither does publish or unpublish.
+- **Locked packages** (confirmed booking): edit and delete give 400 `PACKAGE_LOCKED`. Publish and
+  unpublish still work.
+- **Unpublish** leaves a draft as a draft.
+- **Compare:** 1 to 4 ids, else 400. An id is visible when the package is published, not deleted, from an
+  approved vendor, and public or made for the logged-in couple. If **any** id isn't visible, the whole
+  request is 404 "Package not found". Results come in the order of `ids`; a repeated id comes back once.
+- **The couple's list** has only their own private, published packages from approved vendors.
+
+#### Known limits
+
+- Everyone gets the Free limit of 3. It comes from the `PackagePlanLimit` port, and its only adapter,
+  `FreePlanPackageLimit`, always returns 3. The subscription module must replace that adapter.
+- The vendor has to type in `coupleUserId`, because vendors can't look up couples yet. The proper flow
+  comes with messaging/booking in Sprint 3.
+- `base_package_id` (a private package based on a public one) and reordering aren't built. New packages
+  go last.
+- Nothing locks a package yet; the booking module will.
+- On public paths an expired or invalid token counts as no token, so compare returns 404 for a couple's
+  own private package. The frontend (SMW-110) must refresh the token before calling compare when the user
+  is logged in, or retry once after a refresh.
+
+#### For other modules
+
+Read packages only through `PackageLookup` in `modules/vendor/service`, never through vendor entities or
+repositories:
+
+```java
+Optional<PackageForTask> found = packageLookup.findForTask(packageId, coupleUserId);
+```
+
+It is empty when the package doesn't exist or is private for another couple. Deleted, unpublished and
+not-approved-vendor packages are still returned, so check `deleted()`, `published()` and `vendorApproved()`.
 
 ## Tests
 

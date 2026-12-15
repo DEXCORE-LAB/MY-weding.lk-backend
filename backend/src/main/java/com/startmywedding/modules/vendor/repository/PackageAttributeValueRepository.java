@@ -4,6 +4,7 @@ import java.util.Collection;
 import java.util.List;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -21,4 +22,9 @@ public interface PackageAttributeValueRepository extends JpaRepository<PackageAt
             order by v.vendorPackage.id, a.displayOrder
             """)
     List<PackageAttributeValue> findByPackageIds(@Param("packageIds") Collection<Long> packageIds);
+
+    // SMW-109: an update replaces all values. Runs right away, so the new rows don't hit the unique key.
+    @Modifying(flushAutomatically = true)
+    @Query("delete from PackageAttributeValue v where v.vendorPackage.id = :packageId")
+    int deleteByPackageId(@Param("packageId") Long packageId);
 }
