@@ -4,7 +4,8 @@ How a couple's planning tasks, default tasks, budget, budget categories and expe
 The task and budget API (SMW-107) and Member 2's booking module follow this.
 
 Written by N, approved by LP on 27 Nov 2026 (SMW-65). Budget categories, expenses and lazy defaults
-added for SMW-107, approved by LP on 13 Dec 2026.
+added for SMW-107, approved by LP on 13 Dec 2026. Package selection for booking (section 3) approved
+by LP on 15 Dec 2026.
 
 ## 1. Tables
 
@@ -198,7 +199,7 @@ How the couple's status endpoint applies this (SMW-107 step 5, rules in `TaskSta
 
 | From | To | Who / what triggers it | How (planned) |
 |---|---|---|---|
-| NO_VENDOR | AWAITING_VENDOR | Couple sends a booking request for a package | Booking calls the task service. Sets `selected_vendor_package_id` and the `selected_price` snapshot |
+| NO_VENDOR | AWAITING_VENDOR | Couple sends a booking request for a package | Booking calls `selectPackageForBooking` (sets `selected_vendor_package_id` and the `selected_price` snapshot, see below), then sets the status in the same transaction |
 | AWAITING_VENDOR | AWAITING_PAYMENT | Vendor accepts | Booking calls the task service |
 | AWAITING_VENDOR | NO_VENDOR | Vendor rejects or cancels, or the couple withdraws | Booking calls the task service. Clears the package and price |
 | AWAITING_PAYMENT | NO_VENDOR | Couple or vendor cancels before the advance is paid (either side, any time) | Booking calls the task service. Clears the package and price |
@@ -221,10 +222,47 @@ How the couple's status endpoint applies this (SMW-107 step 5, rules in `TaskSta
   a vendor's cancellation (support ticket), the couple may book another vendor even inside the
   last 2 weeks. The task status itself stays NO_VENDOR; the date rule lives in booking.
 
-**Package selection waits for SMW-109.** No couple endpoint sets the package in SMW-107. Once SN
-adds a read-only package lookup in the vendor module, booking (or a later task endpoint, after
-LP approves) sets `selected_vendor_package_id` and the `selected_price` snapshot through
-`TaskService`. The columns and the budget maths already handle it.
+### Package selection for booking (SMW-107 follow-up)
+
+Choosing a package IS the booking request, so there is no endpoint for it in the task module. The
+booking flow (Sprint 3) calls one service method:
+
+`TaskService.selectPackageForBooking(coupleUserId, taskId, packageId)`
+- Checks the rules below (`TaskPackageValidator`), then saves `selected_vendor_package_id` and
+  `selected_price`.
+- Does NOT change the status. Booking sets AWAITING_VENDOR itself, in the same transaction. If
+  either part fails, both are rolled back.
+- `coupleUserId` is the logged-in couple, passed on by booking, never an id from a request.
+- The price always comes from the vendor module's lookup, never from the caller.
+
+Packages are read only through the vendor module's `PackageLookup.findForTask(packageId,
+coupleUserId)`. The checks run in this order, and the first one that fails is the answer:
+
+| # | Check | If it fails | Message |
+|---|---|---|---|
+| 1 | The task exists and belongs to the couple | 404, no code | Task not found |
+| 2 | The task is NO_VENDOR | 400 `TASK_PACKAGE_CHANGE_NOT_ALLOWED` | The package can't be changed at this stage |
+| 3 | The lookup finds the package | 404, no code | Package not found |
+| 4 | It's published, not deleted, and its vendor is approved | 400 `PACKAGE_NOT_AVAILABLE` | This package isn't available |
+| 5 | The task has a vendor category | 400 `PACKAGE_CATEGORY_MISMATCH` | Choose a vendor category for this task first |
+| 6 | The package's vendor category is the task's | 400 `PACKAGE_CATEGORY_MISMATCH` | This package is for a different vendor category |
+
+- The lookup finds nothing for an unknown id and for a private package made for another couple.
+  Both give the same 404, and the message never says "private".
+- A deleted package can still be marked published, so the three flags in check 4 are checked
+  separately.
+- The task stores the category's id and the lookup returns its code. They are matched through
+  `VendorQueryService.listCategories()`, which lists active categories only, so a task whose
+  category was switched off is refused too (check 6).
+- A missing vendor category is never filled in from the package.
+- If any check fails, the task keeps the package and price it had.
+
+The price snapshot:
+- It counts in the budget as soon as the package is selected.
+- It stays the same when the vendor changes the price later. It's only replaced when a package is
+  selected again, or when booking sets the agreed price.
+- A selected package that later becomes unpublished or deleted, or whose vendor loses approval,
+  changes nothing on the task. The selection and its price stay.
 
 ## 4. Budget
 
@@ -381,14 +419,14 @@ Templates 1–23 come from the SMW-65 seed; SMW-107 adds the budget category cod
 - An "active selected package" means `selected_vendor_package_id` is set AND the status is not
   CANCELLED.
 - Couples can delete any task, defaults included, except a task with an active selected package:
-  400 `TASK_DELETE_NOT_ALLOWED`. A CANCELLED task that still has its package CAN be deleted.
-  (Replaces the older "AWAITING_PAYMENT or CONFIRMED can't be deleted" rule, LP 13 Dec.)
+  400 `TASK_DELETE_NOT_ALLOWED` ("This task has a vendor package and can't be deleted"). A CANCELLED
+  task that still has its package CAN be deleted. (Replaces the older "AWAITING_PAYMENT or CONFIRMED can't be deleted" rule, LP 13 Dec.)
 - Category lock: changing `vendor_category_id` on a task with an active selected package gives
   400 `TASK_CATEGORY_LOCKED`. Sending the same value is fine. Leaving `vendorCategoryId` out of
   the PUT counts as a change (PUT replaces the field), so it's locked too (confirmed by LP, 13 Dec).
   A CANCELLED task's category can be changed.
-- Later, with the package lookup: linking a package to a task must check that the package's
-  vendor category matches the task's category.
+- A package can only be selected if its vendor category matches the task's (all the checks are in
+  section 3, "Package selection for booking").
 - A category that still has expenses can't be deleted: 400 `CATEGORY_HAS_EXPENSES` (move or
   delete the expenses first). Tasks in a deleted category become uncategorised
   (`ON DELETE SET NULL`). The delete locks the category row first, then checks for expenses, so
@@ -465,6 +503,8 @@ SMW-107 (after `V202612121800`):
   package and can't be deleted. A CANCELLED task with a package can be deleted while a booking
   still points to it. Decided by LP (13 Dec, built in Sprint 3): the booking keeps its own copy
   (package name, price, vendor, date), and `booking.task_id` uses ON DELETE SET NULL.
+- For booking: block the same package on two active tasks. The task module doesn't check this yet,
+  so the same package selected on two tasks counts twice in the budget.
 - Undo of COMPLETED for tasks with a marketplace package: rules come with the booking flow.
 - CONFIRMED → COMPLETED by the couple has no wedding-date check yet (nothing can reach CONFIRMED
   until bookings exist). A "successful booking" for early fund release = a completed booking with
@@ -513,6 +553,7 @@ SMW-107 (after `V202612121800`):
    marketplace package.
 7. The 13 default categories and the 2 new templates are approved. No "reset to defaults".
 8. SMW-109 is not on dev: no package wiring in SMW-107. SN adds a read-only package lookup later.
+   (Done since: the lookup is on dev, see 11.)
 9. Duplicate category name (per couple, case-insensitive, trimmed): 409 with a code, using the
    existing `DuplicateResourceException(message, code)`.
 10. Paged expenses use `PageResponse`. Another couple's id, in the URL or the body: 404.
@@ -534,3 +575,19 @@ SMW-107 (after `V202612121800`):
     is the same either way). No date check.
 17. The summary has `overAllocated` (unallocated < 0) next to `overBudget` (remaining < 0); both
     are false when no total is set. It also returns `plannedTotal` (sum of planned amounts).
+
+## 11. Decisions (LP, 15 Dec, package selection)
+
+Details are in section 3, "Package selection for booking".
+
+1. No endpoint for selecting a package. Choosing a package is the booking request (19 Nov rules), so
+   the task module only has the checks and one service method. Booking calls it in Sprint 3 and sets
+   the status in the same transaction.
+2. A package can be selected only if it's published, not deleted, its vendor is approved, and its
+   vendor category matches the task's. A switched-off category is refused.
+3. A task without a vendor category is refused. The category is never filled in from the package.
+4. The price counts in the budget once the package is selected. It's a snapshot and stays until a
+   package is selected again or booked.
+5. A selected package that later becomes unpublished, deleted or unapproved is out of scope: the
+   selection stays.
+6. The same package on two tasks is left to booking (section 8).

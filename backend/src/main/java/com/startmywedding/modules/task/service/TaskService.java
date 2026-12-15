@@ -18,6 +18,7 @@ import com.startmywedding.modules.task.entity.TaskStatus;
 import com.startmywedding.modules.task.mapper.TaskMapper;
 import com.startmywedding.modules.task.repository.BudgetCategoryRepository;
 import com.startmywedding.modules.task.repository.TaskRepository;
+import com.startmywedding.modules.vendor.service.PackageForTask;
 import com.startmywedding.modules.vendor.service.VendorQueryService;
 
 /**
@@ -34,12 +35,14 @@ public class TaskService {
     private final TaskRepository taskRepository;
     private final BudgetCategoryRepository budgetCategoryRepository;
     private final VendorQueryService vendorQueryService;
+    private final TaskPackageValidator packageValidator;
 
     public TaskService(TaskRepository taskRepository, BudgetCategoryRepository budgetCategoryRepository,
-            VendorQueryService vendorQueryService) {
+            VendorQueryService vendorQueryService, TaskPackageValidator packageValidator) {
         this.taskRepository = taskRepository;
         this.budgetCategoryRepository = budgetCategoryRepository;
         this.vendorQueryService = vendorQueryService;
+        this.packageValidator = packageValidator;
     }
 
     // Not paged: a couple has a few dozen tasks
@@ -135,6 +138,22 @@ public class TaskService {
         task.setStatus(to);
 
         log.info("Couple {} moved task {} from {} to {}", coupleUserId, taskId, from, to);
+        return TaskMapper.toResponse(task);
+    }
+
+    /**
+     * For the booking module only: saves the package and its current price on the task.
+     * The status doesn't change here, booking sets it in the same transaction.
+     */
+    public TaskResponse selectPackageForBooking(Long coupleUserId, Long taskId, Long packageId) {
+        Task task = findOwned(coupleUserId, taskId);
+        PackageForTask selected = packageValidator.check(task, coupleUserId, packageId);
+
+        // A copy of the price, so later vendor edits don't change the budget
+        task.setSelectedVendorPackageId(selected.id());
+        task.setSelectedPrice(selected.price());
+
+        log.info("Couple {} selected package {} for task {}", coupleUserId, selected.id(), taskId);
         return TaskMapper.toResponse(task);
     }
 
