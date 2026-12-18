@@ -13,11 +13,13 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.startmywedding.common.exception.BadRequestException;
+import com.startmywedding.common.exception.ForbiddenException;
 import com.startmywedding.common.exception.ResourceNotFoundException;
 import com.startmywedding.common.response.PageResponse;
 import com.startmywedding.modules.vendor.dto.response.CategoryResponse;
 import com.startmywedding.modules.vendor.dto.response.PackageResponse;
 import com.startmywedding.modules.vendor.dto.response.VendorDetailResponse;
+import com.startmywedding.modules.vendor.dto.response.VendorMeResponse;
 import com.startmywedding.modules.vendor.dto.response.VendorSummaryResponse;
 import com.startmywedding.modules.vendor.entity.CategoryAttribute;
 import com.startmywedding.modules.vendor.entity.District;
@@ -25,6 +27,7 @@ import com.startmywedding.modules.vendor.entity.PackageAttributeValue;
 import com.startmywedding.modules.vendor.entity.Vendor;
 import com.startmywedding.modules.vendor.entity.VendorCategory;
 import com.startmywedding.modules.vendor.entity.VendorPackage;
+import com.startmywedding.modules.vendor.entity.VendorStatus;
 import com.startmywedding.modules.vendor.mapper.VendorMapper;
 import com.startmywedding.modules.vendor.repository.CategoryAttributeRepository;
 import com.startmywedding.modules.vendor.repository.PackageAttributeValueRepository;
@@ -34,7 +37,7 @@ import com.startmywedding.modules.vendor.repository.VendorRepository;
 import com.startmywedding.modules.vendor.repository.VendorStartingPrice;
 
 /**
- * Public read side of the vendor module: categories, the vendor directory and vendor pages.
+ * Read side of the vendor module: categories, the vendor directory, vendor pages and the vendor's own profile.
  * Everything is mapped to DTOs inside the transaction, so lazy links still work.
  */
 @Service
@@ -121,5 +124,16 @@ public class VendorQueryService {
     // Business name of the vendor owned by this user, any status; empty if they have no vendor profile.
     public Optional<String> findBusinessNameByUserId(Long userId) {
         return vendorRepository.findByUserId(userId).map(Vendor::getBusinessName);
+    }
+
+    // The logged-in vendor's own profile; 403 like the package endpoints unless APPROVED
+    public VendorMeResponse getMine(Long userId) {
+        Vendor vendor = vendorRepository.findByUserId(userId)
+                .filter(v -> v.getStatus() == VendorStatus.APPROVED)
+                .orElseThrow(() -> new ForbiddenException(PackageErrorCodes.NOT_APPROVED_MESSAGE,
+                        PackageErrorCodes.VENDOR_NOT_APPROVED));
+        // No active check on purpose: the vendor's category can't change, so show it as is
+        return new VendorMeResponse(vendor.getId(), vendor.getBusinessName(), vendor.getDistrict(),
+                VendorMapper.toCategorySummary(vendor.getCategory()));
     }
 }

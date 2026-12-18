@@ -177,6 +177,25 @@ Both return only `APPROVED` vendors. Trust details are never made up:
   "no data" and hide that part.
 - There is no orders field yet (bookings aren't built). Hide "successful orders".
 
+### My vendor profile (GET `/api/v1/vendor/me`, SMW-110)
+
+The logged-in vendor's own business and category, e.g. to build the package form. Works when the vendor
+has no packages yet.
+
+```json
+{
+  "id": 4,
+  "businessName": "Demo Moonlight Studio",
+  "district": "COLOMBO",
+  "category": { "id": 2, "code": "PHOTOGRAPHER", "name": "Photographer" }
+}
+```
+
+- Approved `VENDOR` only: 401 without a valid token, 403 (no `code`) for another role, 403
+  `VENDOR_NOT_APPROVED` when the vendor profile (`vendor.status`) isn't `APPROVED` or doesn't exist.
+- The category is returned even if an admin has since made it inactive (a vendor can't change category).
+  Get its fields from `/api/v1/categories` by `code`; an inactive category isn't listed there.
+
 ### Packages (SMW-109)
 
 | Endpoint | Who | Success |
