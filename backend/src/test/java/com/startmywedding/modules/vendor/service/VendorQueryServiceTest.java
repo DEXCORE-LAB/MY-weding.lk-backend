@@ -9,6 +9,8 @@ import java.time.Instant;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
@@ -20,12 +22,14 @@ import org.testcontainers.mysql.MySQLContainer;
 
 import com.startmywedding.common.config.JpaConfig;
 import com.startmywedding.common.exception.BadRequestException;
+import com.startmywedding.common.exception.ForbiddenException;
 import com.startmywedding.common.exception.ResourceNotFoundException;
 import com.startmywedding.common.response.PageResponse;
 import com.startmywedding.modules.vendor.dto.response.CategoryResponse;
 import com.startmywedding.modules.vendor.dto.response.PackageAttributeResponse;
 import com.startmywedding.modules.vendor.dto.response.PackageResponse;
 import com.startmywedding.modules.vendor.dto.response.VendorDetailResponse;
+import com.startmywedding.modules.vendor.dto.response.VendorMeResponse;
 import com.startmywedding.modules.vendor.dto.response.VendorSummaryResponse;
 import com.startmywedding.modules.vendor.entity.AttributeDataType;
 import com.startmywedding.modules.vendor.entity.CategoryAttribute;
@@ -359,6 +363,64 @@ class VendorQueryServiceTest {
 
         assertThat(service.findBusinessNameByUserId(couple)).isEmpty();
         assertThat(service.findBusinessNameByUserId(999_999L)).isEmpty();
+    }
+
+    // ---- the logged-in vendor's own profile (SMW-110) ----
+
+    @Test
+    void mineReturnsTheCategoryForAnApprovedVendorWithNoPackages() {
+        Vendor vendor = saveVendor("No Package Studio", "PHOTOGRAPHER", District.KANDY, VendorStatus.APPROVED);
+        VendorCategory photographer = category("PHOTOGRAPHER");
+        clear();
+
+        VendorMeResponse mine = service.getMine(vendor.getUserId());
+
+        assertThat(mine.id()).isEqualTo(vendor.getId());
+        assertThat(mine.businessName()).isEqualTo("No Package Studio");
+        assertThat(mine.district()).isEqualTo(District.KANDY);
+        assertThat(mine.category().id()).isEqualTo(photographer.getId());
+        assertThat(mine.category().code()).isEqualTo("PHOTOGRAPHER");
+        assertThat(mine.category().name()).isEqualTo(photographer.getName());
+    }
+
+    @Test
+    void mineStillReturnsAnInactiveCategory() {
+        Vendor vendor = saveVendor("Astro Vendor", "WEDDING_ASTROLOGER", District.COLOMBO, VendorStatus.APPROVED);
+        VendorCategory astrologer = category("WEDDING_ASTROLOGER");
+        astrologer.setActive(false);
+        categoryRepository.saveAndFlush(astrologer);
+        clear();
+
+        VendorMeResponse mine = service.getMine(vendor.getUserId());
+
+        assertThat(mine.category().id()).isEqualTo(astrologer.getId());
+        assertThat(mine.category().code()).isEqualTo("WEDDING_ASTROLOGER");
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = VendorStatus.class, names = { "PENDING", "REJECTED", "SUSPENDED" })
+    void mineIsForbiddenForANotApprovedVendor(VendorStatus status) {
+        Vendor vendor = saveVendor("Not Approved", "PHOTOGRAPHER", District.COLOMBO, status);
+        clear();
+
+        assertNotApproved(vendor.getUserId());
+    }
+
+    @Test
+    void mineIsForbiddenForAUserWithoutAVendorRow() {
+        Long vendorUser = insertUser("VENDOR");
+        clear();
+
+        assertNotApproved(vendorUser);
+        assertNotApproved(999_999L);
+    }
+
+    private void assertNotApproved(Long userId) {
+        assertThatThrownBy(() -> service.getMine(userId))
+                .isInstanceOf(ForbiddenException.class)
+                .hasMessage(PackageErrorCodes.NOT_APPROVED_MESSAGE)
+                .extracting(e -> ((ForbiddenException) e).getCode())
+                .isEqualTo(PackageErrorCodes.VENDOR_NOT_APPROVED);
     }
 
     // ---- helpers ----
