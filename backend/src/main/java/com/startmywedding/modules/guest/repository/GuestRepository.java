@@ -31,4 +31,14 @@ public interface GuestRepository extends JpaRepository<Guest, Long> {
             @Param("status") RsvpStatus status);
 
     List<Guest> findByHouseholdIdOrderByFullNameAsc(Long householdId);
+
+    long countByHouseholdId(Long householdId);
+
+    // One row per household that has guests, for the household list.
+    @Query("""
+            select g.household.id as householdId, count(g) as guestCount from Guest g
+            where g.household.coupleUserId = :coupleUserId
+            group by g.household.id
+            """)
+    List<HouseholdGuestCount> countPerHousehold(@Param("coupleUserId") Long coupleUserId);
 }
