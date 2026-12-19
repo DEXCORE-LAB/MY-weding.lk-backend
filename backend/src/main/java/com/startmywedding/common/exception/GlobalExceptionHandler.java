@@ -3,6 +3,7 @@ package com.startmywedding.common.exception;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -52,6 +53,9 @@ public class GlobalExceptionHandler {
     // 413 code for every upload size limit
     public static final String FILE_TOO_LARGE = "FILE_TOO_LARGE";
 
+    // The RSVP token is a secret in the path (SMW-113): logs show /api/v1/rsvp/*** instead
+    private static final Pattern RSVP_TOKEN = Pattern.compile("^(/api/v1/rsvp/)[^/]+");
+
     // ---- Our own exceptions ----
 
     @ExceptionHandler(ResourceNotFoundException.class)
@@ -73,7 +77,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(TooManyRequestsException.class)
     public ResponseEntity<ErrorResponse> handleTooManyRequests(TooManyRequestsException ex,
             HttpServletRequest request) {
-        log.debug("Too many requests on {}", request.getRequestURI());
+        log.debug("Too many requests on {}", logPath(request));
         HttpStatus status = HttpStatus.TOO_MANY_REQUESTS;
         return ResponseEntity.status(status)
                 .header(HttpHeaders.RETRY_AFTER, String.valueOf(ex.getRetryAfterSeconds()))
@@ -82,13 +86,13 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(UnauthorizedException.class)
     public ResponseEntity<ErrorResponse> handleUnauthorized(UnauthorizedException ex, HttpServletRequest request) {
-        log.debug("Unauthorized on {}: {}", request.getRequestURI(), ex.getMessage());
+        log.debug("Unauthorized on {}: {}", logPath(request), ex.getMessage());
         return withCode(HttpStatus.UNAUTHORIZED, ex.getMessage(), request, ex.getCode());
     }
 
     @ExceptionHandler(ForbiddenException.class)
     public ResponseEntity<ErrorResponse> handleForbidden(ForbiddenException ex, HttpServletRequest request) {
-        log.debug("Forbidden on {}: {}", request.getRequestURI(), ex.getMessage());
+        log.debug("Forbidden on {}: {}", logPath(request), ex.getMessage());
         return ResponseEntity.status(HttpStatus.FORBIDDEN)
                 .body(ErrorResponse.withCode(HttpStatus.FORBIDDEN, ex.getMessage(), request.getRequestURI(),
                         ex.getCode()));
@@ -106,7 +110,7 @@ public class GlobalExceptionHandler {
         // Class-level rules (e.g. "passwords must match") have no single field.
         ex.getBindingResult().getGlobalErrors()
                 .forEach(error -> fieldErrors.add(new FieldError(error.getObjectName(), error.getDefaultMessage())));
-        log.debug("Validation failed on {}: {} error(s)", request.getRequestURI(), fieldErrors.size());
+        log.debug("Validation failed on {}: {} error(s)", logPath(request), fieldErrors.size());
         return build(HttpStatus.BAD_REQUEST, VALIDATION_FAILED, request, fieldErrors);
     }
 
@@ -125,7 +129,7 @@ public class GlobalExceptionHandler {
                         .forEach(error -> fieldErrors.add(new FieldError(name, error.getDefaultMessage())));
             }
         });
-        log.debug("Parameter validation failed on {}", request.getRequestURI());
+        log.debug("Parameter validation failed on {}", logPath(request));
         return build(HttpStatus.BAD_REQUEST, VALIDATION_FAILED, request, fieldErrors);
     }
 
@@ -136,7 +140,7 @@ public class GlobalExceptionHandler {
         List<FieldError> fieldErrors = ex.getConstraintViolations().stream()
                 .map(violation -> new FieldError(lastNodeName(violation.getPropertyPath()), violation.getMessage()))
                 .toList();
-        log.debug("Constraint violation on {}", request.getRequestURI());
+        log.debug("Constraint violation on {}", logPath(request));
         return build(HttpStatus.BAD_REQUEST, VALIDATION_FAILED, request, fieldErrors);
     }
 
@@ -145,28 +149,28 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ResponseEntity<ErrorResponse> handleNotReadable(HttpMessageNotReadableException ex,
             HttpServletRequest request) {
-        log.debug("Malformed request body on {}", request.getRequestURI());
+        log.debug("Malformed request body on {}", logPath(request));
         return build(HttpStatus.BAD_REQUEST, "Malformed request body", request);
     }
 
     @ExceptionHandler(MethodArgumentTypeMismatchException.class)
     public ResponseEntity<ErrorResponse> handleTypeMismatch(MethodArgumentTypeMismatchException ex,
             HttpServletRequest request) {
-        log.debug("Type mismatch for '{}' on {}", ex.getName(), request.getRequestURI());
+        log.debug("Type mismatch for '{}' on {}", ex.getName(), logPath(request));
         return build(HttpStatus.BAD_REQUEST, "Invalid value for parameter '" + ex.getName() + "'", request);
     }
 
     @ExceptionHandler(MissingServletRequestParameterException.class)
     public ResponseEntity<ErrorResponse> handleMissingParameter(MissingServletRequestParameterException ex,
             HttpServletRequest request) {
-        log.debug("Missing parameter '{}' on {}", ex.getParameterName(), request.getRequestURI());
+        log.debug("Missing parameter '{}' on {}", ex.getParameterName(), logPath(request));
         return build(HttpStatus.BAD_REQUEST, "Missing required parameter '" + ex.getParameterName() + "'", request);
     }
 
     @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
     public ResponseEntity<ErrorResponse> handleMethodNotSupported(HttpRequestMethodNotSupportedException ex,
             HttpServletRequest request) {
-        log.debug("Method {} not supported on {}", ex.getMethod(), request.getRequestURI());
+        log.debug("Method {} not supported on {}", ex.getMethod(), logPath(request));
         HttpStatus status = HttpStatus.METHOD_NOT_ALLOWED;
         ErrorResponse body = ErrorResponse.of(status, "HTTP method " + ex.getMethod() + " is not supported for this path",
                 request.getRequestURI());
@@ -182,14 +186,14 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
     public ResponseEntity<ErrorResponse> handleMediaTypeNotSupported(HttpMediaTypeNotSupportedException ex,
             HttpServletRequest request) {
-        log.debug("Unsupported content type {} on {}", ex.getContentType(), request.getRequestURI());
+        log.debug("Unsupported content type {} on {}", ex.getContentType(), logPath(request));
         return build(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Content type is not supported", request);
     }
 
     // No controller matches the URL.
     @ExceptionHandler(NoResourceFoundException.class)
     public ResponseEntity<ErrorResponse> handleNoResource(NoResourceFoundException ex, HttpServletRequest request) {
-        log.debug("No endpoint for {} {}", request.getMethod(), request.getRequestURI());
+        log.debug("No endpoint for {} {}", request.getMethod(), logPath(request));
         return build(HttpStatus.NOT_FOUND, "Resource not found", request);
     }
 
@@ -198,14 +202,14 @@ public class GlobalExceptionHandler {
     // 413 for too-large uploads and FileTooLargeException
     @ExceptionHandler({ MaxUploadSizeExceededException.class, FileTooLargeException.class })
     public ResponseEntity<ErrorResponse> handleMaxUploadSize(Exception ex, HttpServletRequest request) {
-        log.debug("Upload too large on {}", request.getRequestURI());
+        log.debug("Upload too large on {}", logPath(request));
         return withCode(HttpStatus.CONTENT_TOO_LARGE, "File is too large", request, FILE_TOO_LARGE);
     }
 
     // Broken upload, e.g. cut off.
     @ExceptionHandler(MultipartException.class)
     public ResponseEntity<ErrorResponse> handleMultipart(MultipartException ex, HttpServletRequest request) {
-        log.debug("Invalid multipart request on {}", request.getRequestURI());
+        log.debug("Invalid multipart request on {}", logPath(request));
         return build(HttpStatus.BAD_REQUEST, "Invalid file upload", request);
     }
 
@@ -215,16 +219,16 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ErrorResponse> handleAccessDenied(AccessDeniedException ex, HttpServletRequest request) {
         // Same rule as Spring Security: not logged in → 401, logged in but not allowed → 403.
         if (isAnonymous(SecurityContextHolder.getContext().getAuthentication())) {
-            log.debug("Access denied (not logged in) on {}", request.getRequestURI());
+            log.debug("Access denied (not logged in) on {}", logPath(request));
             return build(HttpStatus.UNAUTHORIZED, SecurityErrorHandler.AUTHENTICATION_REQUIRED_MESSAGE, request);
         }
-        log.debug("Access denied on {}", request.getRequestURI());
+        log.debug("Access denied on {}", logPath(request));
         return build(HttpStatus.FORBIDDEN, SecurityErrorHandler.ACCESS_DENIED_MESSAGE, request);
     }
 
     @ExceptionHandler(AuthenticationException.class)
     public ResponseEntity<ErrorResponse> handleAuthentication(AuthenticationException ex, HttpServletRequest request) {
-        log.debug("Authentication failed on {}", request.getRequestURI());
+        log.debug("Authentication failed on {}", logPath(request));
         return build(HttpStatus.UNAUTHORIZED, SecurityErrorHandler.AUTHENTICATION_REQUIRED_MESSAGE, request);
     }
 
@@ -234,7 +238,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(DataIntegrityViolationException.class)
     public ResponseEntity<ErrorResponse> handleDataIntegrity(DataIntegrityViolationException ex,
             HttpServletRequest request) {
-        log.warn("Data integrity violation on {} {}: {}", request.getMethod(), request.getRequestURI(),
+        log.warn("Data integrity violation on {} {}: {}", request.getMethod(), logPath(request),
                 ex.getMostSpecificCause().getClass().getSimpleName());
         return build(HttpStatus.CONFLICT, "The request conflicts with existing data", request);
     }
@@ -247,11 +251,11 @@ public class GlobalExceptionHandler {
         if (ex instanceof org.springframework.web.ErrorResponse springError) {
             HttpStatus status = HttpStatus.resolve(springError.getStatusCode().value());
             if (status != null && !status.is5xxServerError()) {
-                log.debug("{} on {}: {}", status.value(), request.getRequestURI(), ex.getClass().getSimpleName());
+                log.debug("{} on {}: {}", status.value(), logPath(request), ex.getClass().getSimpleName());
                 return build(status, status.getReasonPhrase(), request);
             }
         }
-        log.error("Unexpected error on {} {}", request.getMethod(), request.getRequestURI(), ex);
+        log.error("Unexpected error on {} {}", request.getMethod(), logPath(request), ex);
         return build(HttpStatus.INTERNAL_SERVER_ERROR, "Something went wrong", request);
     }
 
@@ -285,5 +289,14 @@ public class GlobalExceptionHandler {
             name = node.getName();
         }
         return name;
+    }
+
+    // For log lines only; error bodies keep the real path (the caller already has the token)
+    static String logPath(String uri) {
+        return uri == null ? null : RSVP_TOKEN.matcher(uri).replaceFirst("$1***");
+    }
+
+    private static String logPath(HttpServletRequest request) {
+        return logPath(request.getRequestURI());
     }
 }
