@@ -21,4 +21,6 @@ public interface HouseholdRepository extends JpaRepository<Household, Long> {
     Optional<Household> findByIdAndCoupleUserId(Long id, Long coupleUserId);
 
     long countByCoupleUserId(Long coupleUserId);
+
+    boolean existsByIdAndCoupleUserId(Long id, Long coupleUserId);
 }
