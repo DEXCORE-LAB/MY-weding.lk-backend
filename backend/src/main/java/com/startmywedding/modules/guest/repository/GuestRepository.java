@@ -46,6 +46,14 @@ public interface GuestRepository extends JpaRepository<Guest, Long> {
             """)
     List<HouseholdGuestCount> countPerHousehold(@Param("coupleUserId") Long coupleUserId);
 
+    // One row per status the couple's guests have, for the summary.
+    @Query("""
+            select g.rsvpStatus as status, count(g) as total from Guest g
+            where g.household.coupleUserId = :coupleUserId
+            group by g.rsvpStatus
+            """)
+    List<RsvpStatusCount> countPerStatus(@Param("coupleUserId") Long coupleUserId);
+
     // Empty for another couple's guest, so the API answers 404.
     @Query("""
             select g from Guest g join fetch g.household h

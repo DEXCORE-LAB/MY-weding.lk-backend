@@ -43,14 +43,16 @@ import com.startmywedding.common.security.Role;
 import com.startmywedding.common.security.SecurityConfig;
 import com.startmywedding.common.security.SecurityErrorHandler;
 import com.startmywedding.modules.guest.service.GuestService;
+import com.startmywedding.modules.guest.service.GuestSummaryService;
 
 /**
- * SMW-113 step 2 on a real MySQL with the real security and service.
+ * SMW-113 steps 2 and 3 on a real MySQL with the real security and service.
  * Every call commits; the created couples are deleted afterwards (their rows cascade).
  */
 @WebMvcTest(GuestController.class)
 @AutoConfigureDataJpa
-@Import({ SecurityConfig.class, JwtService.class, SecurityErrorHandler.class, JpaConfig.class, GuestService.class })
+@Import({ SecurityConfig.class, JwtService.class, SecurityErrorHandler.class, JpaConfig.class, GuestService.class,
+        GuestSummaryService.class })
 @TestPropertySource(properties = "jwt.secret=" + HouseholdControllerTest.TEST_SECRET)
 @Testcontainers(disabledWithoutDocker = true)
 class GuestApiIntegrationTest {
@@ -229,6 +231,41 @@ class GuestApiIntegrationTest {
                 .andExpect(jsonPath("$.totalElements").value(5))
                 .andExpect(jsonPath("$.totalPages").value(3))
                 .andExpect(jsonPath("$.last").value(false));
+    }
+
+    @Test
+    void summaryCountsOnlyTheCouplesOwnGuests() throws Exception {
+        long silva = insertHousehold(couple, "Silva family");
+        insertHousehold(couple, "Empty family");
+        insertGuest(perera, "Nimal Perera", "BRIDE", "ACCEPTED", "Table 7");
+        insertGuest(perera, "Kamala Perera", "BRIDE", "ACCEPTED", null);
+        insertGuest(perera, "Sunil Perera", "BRIDE", "DECLINED", null);
+        insertGuest(silva, "Ruwan Silva", "GROOM", "MAYBE", null);
+        insertGuest(silva, "Amara Silva", "GROOM", "PENDING", null);
+        insertGuest(insertHousehold(insertCouple(), "Their family"), "Not mine", "GROOM", "ACCEPTED", null);
+
+        mockMvc.perform(get(URL + "/summary").header(HttpHeaders.AUTHORIZATION, token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalGuests").value(5))
+                .andExpect(jsonPath("$.accepted").value(2))
+                .andExpect(jsonPath("$.declined").value(1))
+                .andExpect(jsonPath("$.maybe").value(1))
+                .andExpect(jsonPath("$.pending").value(1))
+                .andExpect(jsonPath("$.peopleComing").value(2))
+                .andExpect(jsonPath("$.households").value(3));
+    }
+
+    @Test
+    void summaryOfAnEmptyListIsAllZero() throws Exception {
+        String other = tokenFor(insertCouple());
+
+        mockMvc.perform(get(URL + "/summary").header(HttpHeaders.AUTHORIZATION, other))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalGuests").value(0))
+                .andExpect(jsonPath("$.accepted").value(0))
+                .andExpect(jsonPath("$.pending").value(0))
+                .andExpect(jsonPath("$.peopleComing").value(0))
+                .andExpect(jsonPath("$.households").value(0));
     }
 
     private ResultActions list(String... params) throws Exception {

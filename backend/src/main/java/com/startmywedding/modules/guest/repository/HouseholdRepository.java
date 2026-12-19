@@ -19,4 +19,6 @@ public interface HouseholdRepository extends JpaRepository<Household, Long> {
 
     // Empty for another couple's household, so the API answers 404.
     Optional<Household> findByIdAndCoupleUserId(Long id, Long coupleUserId);
+
+    long countByCoupleUserId(Long coupleUserId);
 }

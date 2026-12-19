@@ -19,9 +19,11 @@ import com.startmywedding.common.response.PageResponse;
 import com.startmywedding.common.security.AuthenticatedUser;
 import com.startmywedding.modules.guest.dto.request.GuestRequest;
 import com.startmywedding.modules.guest.dto.response.GuestResponse;
+import com.startmywedding.modules.guest.dto.response.GuestSummaryResponse;
 import com.startmywedding.modules.guest.entity.GuestSide;
 import com.startmywedding.modules.guest.entity.RsvpStatus;
 import com.startmywedding.modules.guest.service.GuestService;
+import com.startmywedding.modules.guest.service.GuestSummaryService;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -49,9 +51,11 @@ import jakarta.validation.constraints.Size;
 public class GuestController {
 
     private final GuestService guestService;
+    private final GuestSummaryService summaryService;
 
-    public GuestController(GuestService guestService) {
+    public GuestController(GuestService guestService, GuestSummaryService summaryService) {
         this.guestService = guestService;
+        this.summaryService = summaryService;
     }
 
     @Operation(summary = "The couple's guests, by household name then guest name",
@@ -77,6 +81,15 @@ public class GuestController {
             @RequestParam(name = "size", defaultValue = "20") @Min(1) @Max(50) int size,
             @AuthenticationPrincipal AuthenticatedUser user) {
         return guestService.list(user.id(), search, side, rsvpStatus, householdId, page, size);
+    }
+
+    // A fixed path wins over /{id}, so "summary" is never read as an id
+    @Operation(summary = "Guest counts for the dashboard",
+            description = "peopleComing equals accepted while there are no plus-ones. All zero for an empty list.")
+    @ApiResponse(responseCode = "200", description = "The counts")
+    @GetMapping("/summary")
+    public GuestSummaryResponse summary(@AuthenticationPrincipal AuthenticatedUser user) {
+        return summaryService.summary(user.id());
     }
 
     @Operation(summary = "One of the couple's guests")

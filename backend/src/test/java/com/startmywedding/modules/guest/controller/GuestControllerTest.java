@@ -39,10 +39,12 @@ import com.startmywedding.common.security.SecurityConfig;
 import com.startmywedding.common.security.SecurityErrorHandler;
 import com.startmywedding.modules.guest.dto.request.GuestRequest;
 import com.startmywedding.modules.guest.dto.response.GuestResponse;
+import com.startmywedding.modules.guest.dto.response.GuestSummaryResponse;
 import com.startmywedding.modules.guest.entity.GuestSide;
 import com.startmywedding.modules.guest.entity.RsvpStatus;
 import com.startmywedding.modules.guest.service.GuestErrorCodes;
 import com.startmywedding.modules.guest.service.GuestService;
+import com.startmywedding.modules.guest.service.GuestSummaryService;
 
 // Real security rules and validation, mocked service, no database
 @WebMvcTest(GuestController.class)
@@ -64,9 +66,13 @@ class GuestControllerTest {
     @MockitoBean
     private GuestService guestService;
 
+    @MockitoBean
+    private GuestSummaryService summaryService;
+
     static Stream<MockHttpServletRequestBuilder> allEndpoints() {
         return Stream.of(
                 get(URL),
+                get(URL + "/summary"),
                 get(URL + "/12"),
                 post(URL).contentType(MediaType.APPLICATION_JSON).content(BODY),
                 put(URL + "/12").contentType(MediaType.APPLICATION_JSON).content(BODY),
@@ -79,7 +85,7 @@ class GuestControllerTest {
     @MethodSource("allEndpoints")
     void anonymousGets401(MockHttpServletRequestBuilder request) throws Exception {
         mockMvc.perform(request).andExpect(status().isUnauthorized());
-        verifyNoInteractions(guestService);
+        verifyNoInteractions(guestService, summaryService);
     }
 
     @ParameterizedTest
@@ -89,7 +95,7 @@ class GuestControllerTest {
             mockMvc.perform(request.header(HttpHeaders.AUTHORIZATION, bearer(role)))
                     .andExpect(status().isForbidden());
         }
-        verifyNoInteractions(guestService);
+        verifyNoInteractions(guestService, summaryService);
     }
 
     // ---- Status codes, and the couple id comes from the token ----
@@ -116,6 +122,22 @@ class GuestControllerTest {
                         .header(HttpHeaders.AUTHORIZATION, couple()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.page").value(2));
+    }
+
+    @Test
+    void summaryIsNotReadAsAnId() throws Exception {
+        when(summaryService.summary(COUPLE_ID)).thenReturn(new GuestSummaryResponse(10, 4, 2, 1, 3, 4, 3));
+
+        mockMvc.perform(get(URL + "/summary").header(HttpHeaders.AUTHORIZATION, couple()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalGuests").value(10))
+                .andExpect(jsonPath("$.accepted").value(4))
+                .andExpect(jsonPath("$.declined").value(2))
+                .andExpect(jsonPath("$.maybe").value(1))
+                .andExpect(jsonPath("$.pending").value(3))
+                .andExpect(jsonPath("$.peopleComing").value(4))
+                .andExpect(jsonPath("$.households").value(3));
+        verifyNoInteractions(guestService);
     }
 
     @Test
