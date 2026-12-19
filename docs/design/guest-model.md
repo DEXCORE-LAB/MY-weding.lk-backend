@@ -172,3 +172,75 @@ Timestamps are the real time when each file is written, later than every existin
 - No `max_guests` column while there are no plus-ones; it is the household's guest count.
 - Keep: the table CHECK, `@ManyToOne` guest → household, plain `Long` invitation → household
   with a real FK, enums as VARCHAR with `@JdbcTypeCode`.
+
+## 9. API (SMW-113)
+
+Built on this model with no new migration. All couple endpoints need a COUPLE token (401 without
+one, 403 for VENDOR / ADMIN). Another couple's household, guest or link is always 404, the same as an
+unknown id. The RSVP endpoints are public: `/api/v1/rsvp/**` is in `PublicEndpoints`.
+
+### Endpoints
+
+| Method + path | Success | Errors |
+|---|---|---|
+| GET `/api/v1/couple/households` | 200, list by name, each with `guestCount` | |
+| POST `/api/v1/couple/households` | 201 | 400 |
+| GET `/api/v1/couple/households/{id}` | 200 | 404 |
+| PUT `/api/v1/couple/households/{id}` | 200 (full replace) | 400, 404 |
+| DELETE `/api/v1/couple/households/{id}` | 204 (guests and invitation go too) | 404 |
+| GET `/api/v1/couple/guests?search=&side=&rsvpStatus=&householdId=&page=0&size=20` | 200 `PageResponse`, by household name then guest name | 400, 404 (householdId) |
+| POST `/api/v1/couple/guests` | 201 | 400, 404 (household) |
+| GET `/api/v1/couple/guests/{id}` | 200 | 404 |
+| PUT `/api/v1/couple/guests/{id}` | 200 (full replace; can move to another household) | 400, 404 |
+| DELETE `/api/v1/couple/guests/{id}` | 204 | 404 |
+| GET `/api/v1/couple/guests/summary` | 200 `{totalGuests, accepted, declined, maybe, pending, peopleComing, households}` | |
+| POST `/api/v1/couple/households/{id}/rsvp-link` | 200 `{url, deadline}`; first call creates the invitation, later calls replace the token | 404 |
+| GET `/api/v1/couple/households/{id}/rsvp-link` | 200 `{url, deadline}` | 404 (household, or no link yet) |
+| PUT `/api/v1/couple/households/{id}/rsvp-deadline` | 200 `{url, deadline}`; `null` removes it | 400, 404 (household, or no link yet) |
+| GET `/api/v1/rsvp/{token}` | 200 `{householdName, guests[{id, fullName, rsvpStatus}], message, deadline, open}` | 404 |
+| PUT `/api/v1/rsvp/{token}` | 200, same shape as GET | 400, 404 |
+
+### Rules
+
+- `search` looks in name, phone and email, ignoring case. `%` and `_` are matched as text (escaped
+  with `!`, because MySQL treats backslashes specially).
+- Guest `rsvpStatus` is required on POST and PUT, so a PUT never resets an answer by accident. A
+  real status change sets `rsvp_updated_by` (COUPLE from the guest list, GUEST through the link)
+  and `rsvp_updated_at`. Sending the same status keeps the earlier values.
+- `tableLabel` is only accepted with ACCEPTED. When a guest stops being ACCEPTED through the link,
+  the table is cleared in the same update (`chk_guest_table`).
+- `peopleComing` equals `accepted` while there are no plus-ones.
+- The link is `${app.frontend-url}/rsvp/<token>`. The token is created as in section 3. A new link
+  keeps the deadline and the status (DRAFT); the old link returns 404 at once.
+- The RSVP page shows no phones, emails, tables, wedding date or venue. `open` is false after the
+  deadline (end of that day, Asia/Colombo); the page then shows the answers read-only.
+- PUT `/rsvp/{token}` needs exactly one answer per guest of the household (ACCEPTED, DECLINED or
+  MAYBE; PENDING is refused as a malformed body). It sets `first_responded_at` once,
+  `last_responded_at` every time, and replaces `rsvp_message` (blank clears it).
+- A badly shaped, unknown, replaced or wrong-case token gets the same 404 "RSVP link not found".
+- The token is never logged. `GlobalExceptionHandler` writes `/api/v1/rsvp/***` in its log lines;
+  error bodies keep the real path (the caller already has the token).
+- The invitation module reads and updates guests only through `guest/service/GuestDirectory`.
+
+### Error codes
+
+| Code | Status | When |
+|---|---|---|
+| `GUEST_TABLE_NEEDS_ACCEPTED` | 400 | `tableLabel` sent while `rsvpStatus` isn't ACCEPTED |
+| `RSVP_DEADLINE_IN_PAST` | 400 | the couple sets a deadline before today (Asia/Colombo) |
+| `RSVP_CLOSED` | 400 | PUT `/rsvp/{token}` after the deadline |
+| `RSVP_UNKNOWN_GUEST` | 400 | an answer for a guest who isn't in this household |
+| `RSVP_ANSWERS_INCOMPLETE` | 400 | not every guest answered exactly once |
+
+404 messages (no code): "Household not found", "Guest not found", "RSVP link not found".
+Validation errors are 400 with `fieldErrors`.
+
+### Known limits
+
+- No wedding date or venue is stored yet; nothing here depends on them.
+- No invitation emails: the couple copies the link, and `status` stays DRAFT.
+- No rate limiting on `/api/v1/rsvp/**` yet (SMW-106).
+- `tableLabel` is free text; table and chair counts from the reception hall vendor come later.
+- Two family members answering at the same time: the last answer wins.
+- No plus-ones (Sprint 1 decision).
+- The summary has no `householdsResponded`; it can come later from the invitation side.
