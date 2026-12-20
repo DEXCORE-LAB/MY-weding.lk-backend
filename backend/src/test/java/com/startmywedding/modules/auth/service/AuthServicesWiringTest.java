@@ -12,6 +12,10 @@ import org.springframework.beans.factory.BeanCreationException;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 
 import com.startmywedding.modules.auth.config.AuthProperties;
+import com.startmywedding.modules.auth.config.RateLimitProperties;
+import com.startmywedding.modules.auth.config.RateLimitProperties.EndpointLimits;
+import com.startmywedding.modules.auth.ratelimit.AuthRateLimiter;
+import com.startmywedding.modules.auth.ratelimit.RateLimitSpec;
 import com.startmywedding.modules.auth.repository.EmailVerificationTokenRepository;
 import com.startmywedding.modules.auth.repository.PasswordResetTokenRepository;
 import com.startmywedding.modules.auth.repository.RefreshTokenRepository;
@@ -29,6 +33,12 @@ class AuthServicesWiringTest {
             Duration.ofSeconds(60), "dGVzdC1vbmx5LWVtYWlsLWNvZGUtc2VjcmV0LW5ldmVyLXVzZS1pbi1yZWFsLWFwcHMtMDEyMw==",
             Duration.ofMinutes(60));
 
+    // SMW-106: the limiter also has a test-only TimeMeter constructor
+    private static final EndpointLimits LIMITS = new EndpointLimits(RateLimitSpec.valueOf("10/1m"),
+            RateLimitSpec.valueOf("5/1m"));
+    private static final RateLimitProperties RATE_LIMITS = new RateLimitProperties(true, LIMITS, LIMITS, LIMITS,
+            LIMITS, LIMITS, LIMITS, new EndpointLimits(RateLimitSpec.valueOf("10/1m"), null));
+
     @Test
     void springCanBuildTheTokenServices() {
         try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
@@ -41,14 +51,16 @@ class AuthServicesWiringTest {
             context.registerBean(UserService.class, () -> mock(UserService.class));
             context.registerBean(VendorApplicationTokenRepository.class,
                     () -> mock(VendorApplicationTokenRepository.class));
+            context.registerBean(RateLimitProperties.class, () -> RATE_LIMITS);
             context.register(RefreshTokenService.class, PasswordResetService.class, EmailVerificationService.class,
-                    VendorApplicationTokenService.class);
+                    VendorApplicationTokenService.class, AuthRateLimiter.class);
             context.refresh();
 
             assertThat(context.getBean(RefreshTokenService.class)).isNotNull();
             assertThat(context.getBean(PasswordResetService.class)).isNotNull();
             assertThat(context.getBean(EmailVerificationService.class)).isNotNull();
             assertThat(context.getBean(VendorApplicationTokenService.class)).isNotNull();
+            assertThat(context.getBean(AuthRateLimiter.class)).isNotNull();
         }
     }
 

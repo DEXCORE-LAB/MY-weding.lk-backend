@@ -12,6 +12,8 @@ public final class AuthErrorCodes {
     public static final String VENDOR_APPLICATION_UNDER_REVIEW = "VENDOR_APPLICATION_UNDER_REVIEW";
     // Login/refresh 403 for a couple who hasn't entered the email code yet (SMW-94)
     public static final String EMAIL_NOT_VERIFIED = "EMAIL_NOT_VERIFIED";
+    // 429 from the per-IP / per-email rate limits (SMW-106); the same for both on purpose
+    public static final String RATE_LIMIT_EXCEEDED = "RATE_LIMIT_EXCEEDED";
 
     private AuthErrorCodes() {
     }
