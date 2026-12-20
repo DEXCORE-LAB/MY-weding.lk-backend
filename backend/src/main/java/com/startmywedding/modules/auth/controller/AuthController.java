@@ -28,6 +28,9 @@ import com.startmywedding.modules.auth.dto.request.VerifyEmailRequest;
 import com.startmywedding.modules.auth.dto.response.AccessTokenResponse;
 import com.startmywedding.modules.auth.dto.response.LoginResponse;
 import com.startmywedding.modules.auth.dto.response.VerifyEmailResponse;
+import com.startmywedding.modules.auth.ratelimit.AuthRateLimitedEndpoint;
+import com.startmywedding.modules.auth.ratelimit.AuthRateLimiter;
+import com.startmywedding.modules.auth.ratelimit.ClientIp;
 import com.startmywedding.modules.auth.service.AuthService;
 import com.startmywedding.modules.auth.service.RefreshTokenCookies;
 import com.startmywedding.modules.user.dto.response.UserResponse;
@@ -45,17 +48,23 @@ public class AuthController {
 
     private final AuthService authService;
     private final RefreshTokenCookies refreshTokenCookies;
+    // SMW-106: per-IP and per-email limits, checked before AuthService so unknown emails look the same
+    private final AuthRateLimiter rateLimiter;
 
-    public AuthController(AuthService authService, RefreshTokenCookies refreshTokenCookies) {
+    public AuthController(AuthService authService, RefreshTokenCookies refreshTokenCookies,
+            AuthRateLimiter rateLimiter) {
         this.authService = authService;
         this.refreshTokenCookies = refreshTokenCookies;
+        this.rateLimiter = rateLimiter;
     }
 
     @Operation(summary = "Register a couple account with bride/groom names, a Sri Lankan mobile number and "
             + "accepted terms. Emails a 6-digit code; no login")
     @PostMapping("/register/couple")
     @ResponseStatus(HttpStatus.CREATED)
-    public UserResponse registerCouple(@Valid @RequestBody CoupleRegisterRequest request) {
+    public UserResponse registerCouple(@Valid @RequestBody CoupleRegisterRequest request,
+            HttpServletRequest httpRequest) {
+        rateLimiter.check(AuthRateLimitedEndpoint.REGISTER_COUPLE, ClientIp.of(httpRequest), request.email());
         return authService.registerCouple(request);
     }
 
@@ -63,14 +72,18 @@ public class AuthController {
             + "Same email again re-applies unless approved (409) or under review (409); 429 within 60s of the last code")
     @PostMapping("/register/vendor")
     @ResponseStatus(HttpStatus.CREATED)
-    public UserResponse registerVendor(@Valid @RequestBody RegisterRequest request) {
+    public UserResponse registerVendor(@Valid @RequestBody RegisterRequest request, HttpServletRequest httpRequest) {
+        rateLimiter.check(AuthRateLimitedEndpoint.REGISTER_VENDOR, ClientIp.of(httpRequest), request.email());
         return authService.register(request, Role.VENDOR);
     }
 
     @Operation(summary = "Log in; the refresh token is set as an httpOnly cookie. "
             + "403 with a code for a vendor that isn't approved yet")
     @PostMapping("/login")
-    public ResponseEntity<LoginResponse> login(@Valid @RequestBody LoginRequest request) {
+    public ResponseEntity<LoginResponse> login(@Valid @RequestBody LoginRequest request,
+            HttpServletRequest httpRequest) {
+        // Before the password check, so a limited request costs no BCrypt work
+        rateLimiter.check(AuthRateLimitedEndpoint.LOGIN, ClientIp.of(httpRequest), request.email());
         AuthService.LoginResult result = authService.login(request);
         return ResponseEntity.ok()
                 .header(HttpHeaders.SET_COOKIE, refreshTokenCookies.create(result.refreshToken()).toString())
@@ -100,31 +113,40 @@ public class AuthController {
     @Operation(summary = "Email a password reset link. Always 204, even for unknown emails")
     @PostMapping("/forgot-password")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void forgotPassword(@Valid @RequestBody ForgotPasswordRequest request) {
+    public void forgotPassword(@Valid @RequestBody ForgotPasswordRequest request, HttpServletRequest httpRequest) {
+        rateLimiter.check(AuthRateLimitedEndpoint.FORGOT_PASSWORD, ClientIp.of(httpRequest), request.email());
         authService.forgotPassword(request.email());
     }
 
     @Operation(summary = "Set a new password with the token from the email; logs out every session")
     @PostMapping("/reset-password")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void resetPassword(@Valid @RequestBody ResetPasswordRequest request) {
+    public void resetPassword(@Valid @RequestBody ResetPasswordRequest request, HttpServletRequest httpRequest) {
+        // No email in this body: IP limit only
+        rateLimiter.check(AuthRateLimitedEndpoint.RESET_PASSWORD, ClientIp.of(httpRequest), null);
         authService.resetPassword(request.token(), request.newPassword());
     }
 
     @Operation(summary = "Verify the email with the 6-digit code from the email. 204 (also if already verified); "
             + "a vendor gets 200 {applicationToken, expiresIn} for the application form")
     @PostMapping("/verify-email")
-    public ResponseEntity<VerifyEmailResponse> verifyEmail(@Valid @RequestBody VerifyEmailRequest request) {
+    public ResponseEntity<VerifyEmailResponse> verifyEmail(@Valid @RequestBody VerifyEmailRequest request,
+            HttpServletRequest httpRequest) {
+        rateLimiter.check(AuthRateLimitedEndpoint.VERIFY_EMAIL, ClientIp.of(httpRequest), request.email());
         return authService.verifyEmail(request.email(), request.code())
                 .map(ResponseEntity::ok)
                 .orElseGet(() -> ResponseEntity.noContent().build());
     }
 
     @Operation(summary = "Email a new 6-digit code. Always 204 (also for unknown or verified emails); "
-            + "429 + Retry-After within 60 seconds of the last code")
+            + "429 + Retry-After within 60 seconds of the last code. Auth endpoints are also rate limited per IP "
+            + "and per email: 429 RATE_LIMIT_EXCEEDED")
     @PostMapping("/resend-verification")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void resendVerification(@Valid @RequestBody ResendVerificationRequest request) {
+    public void resendVerification(@Valid @RequestBody ResendVerificationRequest request,
+            HttpServletRequest httpRequest) {
+        // Runs before the 60 s cooldown, which still answers RESEND_COOLDOWN under the limit
+        rateLimiter.check(AuthRateLimitedEndpoint.RESEND_VERIFICATION, ClientIp.of(httpRequest), request.email());
         authService.resendVerification(request.email());
     }
 

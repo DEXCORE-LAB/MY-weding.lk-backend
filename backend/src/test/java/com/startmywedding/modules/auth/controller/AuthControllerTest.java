@@ -55,6 +55,7 @@ import com.startmywedding.modules.auth.dto.request.CoupleRegisterRequest;
 import com.startmywedding.modules.auth.dto.response.AccessTokenResponse;
 import com.startmywedding.modules.auth.dto.response.LoginResponse;
 import com.startmywedding.modules.auth.dto.response.VerifyEmailResponse;
+import com.startmywedding.modules.auth.ratelimit.AuthRateLimiter;
 import com.startmywedding.modules.auth.service.AuthErrorCodes;
 import com.startmywedding.modules.auth.service.AuthService;
 import com.startmywedding.modules.auth.service.EmailVerificationService;
@@ -103,6 +104,10 @@ class AuthControllerTest {
 
     @MockitoBean
     private AuthService authService;
+
+    // A mock's check() does nothing, so every request is allowed; real limits: AuthRateLimitWebTest
+    @MockitoBean
+    private AuthRateLimiter rateLimiter;
 
     // ---- register ----
 

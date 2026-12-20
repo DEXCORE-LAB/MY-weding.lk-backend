@@ -60,6 +60,7 @@ import com.startmywedding.common.storage.PrivateDocumentStorage;
 import com.startmywedding.common.storage.StoredDocument;
 import com.startmywedding.modules.auth.config.AuthConfig;
 import com.startmywedding.modules.auth.controller.AuthController;
+import com.startmywedding.modules.auth.ratelimit.AuthRateLimiter;
 import com.startmywedding.modules.auth.service.AuthService;
 import com.startmywedding.modules.auth.service.EmailVerificationService;
 import com.startmywedding.modules.auth.service.PasswordResetService;
@@ -129,6 +130,10 @@ class VendorApplicationPdfFlowTest {
 
     @MockitoBean
     private EmailService emailService;
+
+    // SMW-106: the auth endpoints are rate limited; these flows test the vendor steps, so allow everything
+    @MockitoBean
+    private AuthRateLimiter rateLimiter;
 
     private final ObjectMapper json = new ObjectMapper();
     private JdbcTemplate jdbc;
