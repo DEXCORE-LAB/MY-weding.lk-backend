@@ -1,5 +1,7 @@
 package com.startmywedding.modules.auth.controller;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasItems;
 import static org.hamcrest.Matchers.not;
@@ -21,9 +23,15 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
@@ -43,6 +51,7 @@ import com.startmywedding.common.security.Role;
 import com.startmywedding.common.security.SecurityConfig;
 import com.startmywedding.common.security.SecurityErrorHandler;
 import com.startmywedding.modules.auth.config.AuthConfig;
+import com.startmywedding.modules.auth.dto.request.CoupleRegisterRequest;
 import com.startmywedding.modules.auth.dto.response.AccessTokenResponse;
 import com.startmywedding.modules.auth.dto.response.LoginResponse;
 import com.startmywedding.modules.auth.dto.response.VerifyEmailResponse;
@@ -71,9 +80,20 @@ class AuthControllerTest {
     // Test-only key for email code hashes (EMAIL_VERIFICATION_CODE_SECRET), so tests run without .env
     static final String TEST_CODE_SECRET = "dGVzdC1vbmx5LWVtYWlsLWNvZGUtc2VjcmV0LW5ldmVyLXVzZS1pbi1yZWFsLWFwcHMtMDEyMw==";
 
-    private static final String VALID_REGISTER_BODY = """
-            {"email": "couple@example.com", "password": "Password1", "fullName": "Nimal Perera", "phone": "+94771234567"}
+    private static final String VALID_VENDOR_BODY = """
+            {"email": "vendor@example.com", "password": "Password1", "fullName": "Saman Studio", "phone": "+94771234567"}
             """;
+
+    // SMW-94 couple body; values are raw JSON so tests can swap in null, false or a number
+    private static final Map<String, String> VALID_COUPLE_FIELDS = Map.of(
+            "email", "\"couple@example.com\"",
+            "password", "\"Password1\"",
+            "brideName", "\"Nimali\"",
+            "groomName", "\"Kasun\"",
+            "phone", "\"+94 77 123 4567\"",
+            "acceptedTerms", "true");
+
+    private static final String VALID_COUPLE_BODY = coupleBody(Map.of());
 
     @Autowired
     private MockMvc mockMvc;
@@ -88,17 +108,38 @@ class AuthControllerTest {
 
     @Test
     void registerCoupleReturns201WithUserInfo() throws Exception {
-        when(authService.register(any(), eq(Role.COUPLE))).thenReturn(user(1L, "couple@example.com", Role.COUPLE));
+        when(authService.registerCouple(any())).thenReturn(couple(1L));
 
         mockMvc.perform(post("/api/v1/auth/register/couple").contentType(MediaType.APPLICATION_JSON)
-                .content(VALID_REGISTER_BODY))
+                .content(VALID_COUPLE_BODY))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.id").value(1))
                 .andExpect(jsonPath("$.email").value("couple@example.com"))
                 .andExpect(jsonPath("$.role").value("COUPLE"))
+                .andExpect(jsonPath("$.fullName").value("Nimali & Kasun"))
+                .andExpect(jsonPath("$.brideName").value("Nimali"))
+                .andExpect(jsonPath("$.groomName").value("Kasun"))
+                .andExpect(jsonPath("$.phone").value("+94771234567"))
+                .andExpect(jsonPath("$.emailVerified").value(false))
                 .andExpect(jsonPath("$.passwordHash").doesNotExist())
+                .andExpect(jsonPath("$.termsAcceptedAt").doesNotExist())
                 // No auto-login on register.
                 .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
+        verify(authService, never()).register(any(), any());
+    }
+
+    @Test
+    void registerCouplePassesTheTrimmedNamesAndTheRawPhoneToTheService() throws Exception {
+        when(authService.registerCouple(any())).thenReturn(couple(1L));
+
+        mockMvc.perform(post("/api/v1/auth/register/couple").contentType(MediaType.APPLICATION_JSON)
+                .content(coupleBody(Map.of("brideName", "\"  Nimali \"", "groomName", "\" Kasun\""))))
+                .andExpect(status().isCreated());
+
+        ArgumentCaptor<CoupleRegisterRequest> request = ArgumentCaptor.forClass(CoupleRegisterRequest.class);
+        verify(authService).registerCouple(request.capture());
+        assertThat(request.getValue()).isEqualTo(new CoupleRegisterRequest("couple@example.com", "Password1",
+                "Nimali", "Kasun", "+94 77 123 4567", true));
     }
 
     @Test
@@ -106,7 +147,7 @@ class AuthControllerTest {
         when(authService.register(any(), eq(Role.VENDOR))).thenReturn(user(2L, "vendor@example.com", Role.VENDOR));
 
         mockMvc.perform(post("/api/v1/auth/register/vendor").contentType(MediaType.APPLICATION_JSON)
-                .content(VALID_REGISTER_BODY))
+                .content(VALID_VENDOR_BODY))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.role").value("VENDOR"))
                 .andExpect(jsonPath("$.vendorStatus").value("EMAIL_NOT_VERIFIED"))
@@ -116,10 +157,10 @@ class AuthControllerTest {
 
     @Test
     void coupleHasANullVendorStatus() throws Exception {
-        when(authService.register(any(), eq(Role.COUPLE))).thenReturn(user(1L, "couple@example.com", Role.COUPLE));
+        when(authService.registerCouple(any())).thenReturn(couple(1L));
 
         mockMvc.perform(post("/api/v1/auth/register/couple").contentType(MediaType.APPLICATION_JSON)
-                .content(VALID_REGISTER_BODY))
+                .content(VALID_COUPLE_BODY))
                 .andExpect(status().isCreated())
                 // The key is there, with null
                 .andExpect(jsonPath("$.vendorStatus").value(nullValue()));
@@ -132,7 +173,7 @@ class AuthControllerTest {
                         AuthErrorCodes.VENDOR_APPLICATION_UNDER_REVIEW));
 
         mockMvc.perform(post("/api/v1/auth/register/vendor").contentType(MediaType.APPLICATION_JSON)
-                .content(VALID_REGISTER_BODY))
+                .content(VALID_VENDOR_BODY))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.message").value("Your application is already under review."))
                 .andExpect(jsonPath("$.code").value("VENDOR_APPLICATION_UNDER_REVIEW"));
@@ -145,7 +186,7 @@ class AuthControllerTest {
                         AuthErrorCodes.VENDOR_REAPPLY_COOLDOWN));
 
         mockMvc.perform(post("/api/v1/auth/register/vendor").contentType(MediaType.APPLICATION_JSON)
-                .content(VALID_REGISTER_BODY))
+                .content(VALID_VENDOR_BODY))
                 .andExpect(status().isTooManyRequests())
                 .andExpect(header().string(HttpHeaders.RETRY_AFTER, "42"))
                 .andExpect(jsonPath("$.code").value("VENDOR_REAPPLY_COOLDOWN"));
@@ -153,40 +194,90 @@ class AuthControllerTest {
 
     @Test
     void registerDuplicateEmailReturns409() throws Exception {
-        when(authService.register(any(), any())).thenThrow(new DuplicateResourceException("Email already registered"));
+        when(authService.registerCouple(any())).thenThrow(new DuplicateResourceException("Email already registered"));
 
         mockMvc.perform(post("/api/v1/auth/register/couple").contentType(MediaType.APPLICATION_JSON)
-                .content(VALID_REGISTER_BODY))
+                .content(VALID_COUPLE_BODY))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.message").value("Email already registered"))
                 .andExpect(jsonPath("$.code").doesNotExist());
     }
 
     @Test
-    void registerInvalidBodyReturns400WithFieldErrors() throws Exception {
+    void registerInvalidBodyReturns400WithOneFieldErrorPerBadField() throws Exception {
         mockMvc.perform(post("/api/v1/auth/register/couple").contentType(MediaType.APPLICATION_JSON)
                 .content("""
-                        {"email": "not-an-email", "password": "abcdefgh", "fullName": "", "phone": "12"}
+                        {"email": "not-an-email", "password": "abcdefgh", "brideName": " ", "groomName": "",
+                         "phone": "12", "acceptedTerms": false}
                         """))
                 .andExpect(status().isBadRequest())
+                // The shape the frontend reads
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.error").value("Bad Request"))
                 .andExpect(jsonPath("$.message").value("Validation failed"))
-                .andExpect(jsonPath("$.fieldErrors[*].field").value(hasItems("email", "password", "fullName", "phone")))
+                .andExpect(jsonPath("$.path").value("/api/v1/auth/register/couple"))
+                .andExpect(jsonPath("$.code").doesNotExist())
+                .andExpect(jsonPath("$.fieldErrors[*].field").value(containsInAnyOrder(
+                        "email", "password", "brideName", "groomName", "phone", "acceptedTerms")))
                 .andExpect(jsonPath("$.fieldErrors[?(@.field == 'password')].message")
                         .value(hasItems("must contain at least one letter and one number")));
         verifyNoInteractions(authService);
     }
 
+    @ParameterizedTest(name = "{0} = {1}")
+    @CsvSource(delimiter = '|', value = {
+            "brideName     | null                   | must not be blank",
+            "brideName     | '\"   \"'              | must not be blank",
+            "groomName     | '\"\"'                 | must not be blank",
+            "groomName     | '\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"' | size must be between 0 and 60",
+            "phone         | null                   | must not be blank",
+            "phone         | '\"94771234567\"'      | must be a Sri Lankan mobile number, e.g. +94 77 123 4567",
+            "phone         | '\"0112345678\"'       | must be a Sri Lankan mobile number, e.g. +94 77 123 4567",
+            "acceptedTerms | false                  | must be accepted",
+            "acceptedTerms | null                   | must be accepted",
+            "email         | '\"not-an-email\"'     | must be a well-formed email address",
+            "password      | '\"short1\"'           | size must be between 8 and 72"
+    })
+    void eachBadFieldGetsItsOwnFieldError(String field, String rawValue, String message) throws Exception {
+        mockMvc.perform(post("/api/v1/auth/register/couple").contentType(MediaType.APPLICATION_JSON)
+                .content(coupleBody(Map.of(field, rawValue))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors.length()").value(1))
+                .andExpect(jsonPath("$.fieldErrors[0].field").value(field))
+                .andExpect(jsonPath("$.fieldErrors[0].message").value(message));
+        verifyNoInteractions(authService);
+    }
+
+    @Test
+    void missingTermsKeyIsTheSameErrorAsFalse() throws Exception {
+        mockMvc.perform(post("/api/v1/auth/register/couple").contentType(MediaType.APPLICATION_JSON)
+                .content(coupleBody(Map.of("acceptedTerms", "omit"))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors[0].field").value("acceptedTerms"))
+                .andExpect(jsonPath("$.fieldErrors[0].message").value("must be accepted"));
+        verifyNoInteractions(authService);
+    }
+
     @Test
     void registerPasswordOver72BytesReturns400() throws Exception {
-        // 30 characters but 90 bytes (each Sinhala letter is 3 bytes), so @Size alone would pass it
+        // 30 characters but 86 bytes (each Sinhala letter is 3 bytes), so @Size alone would pass it
         String password = "a1" + "ශ".repeat(28);
         mockMvc.perform(post("/api/v1/auth/register/couple").contentType(MediaType.APPLICATION_JSON)
-                .content("""
-                        {"email": "couple@example.com", "password": "%s", "fullName": "Nimal Perera"}
-                        """.formatted(password)))
+                .content(coupleBody(Map.of("password", "\"" + password + "\""))))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.fieldErrors[?(@.field == 'password')].message")
                         .value(hasItems("must be at most 72 bytes")));
+        verifyNoInteractions(authService);
+    }
+
+    @Test
+    void vendorRegisterStillUsesTheOldBodyWithFullName() throws Exception {
+        mockMvc.perform(post("/api/v1/auth/register/vendor").contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"email": "vendor@example.com", "password": "Password1", "fullName": "", "phone": "12"}
+                        """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors[*].field").value(containsInAnyOrder("fullName", "phone")));
         verifyNoInteractions(authService);
     }
 
@@ -277,6 +368,41 @@ class AuthControllerTest {
         mockMvc.perform(post("/api/v1/auth/refresh").cookie(new Cookie("refresh_token", "old-refresh-token")))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("VENDOR_REJECTED"))
+                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("refresh_token=;")))
+                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("Path=/api/v1/auth")))
+                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("Max-Age=0")));
+    }
+
+    @Test
+    void loginUnverifiedCoupleReturns403EmailNotVerifiedAndClearsTheCookie() throws Exception {
+        when(authService.login(any())).thenThrow(new ForbiddenException(
+                AuthService.EMAIL_NOT_VERIFIED, AuthErrorCodes.EMAIL_NOT_VERIFIED));
+
+        mockMvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"email": "couple@example.com", "password": "Password1"}
+                        """))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.status").value(403))
+                .andExpect(jsonPath("$.error").value("Forbidden"))
+                .andExpect(jsonPath("$.code").value("EMAIL_NOT_VERIFIED"))
+                .andExpect(jsonPath("$.message").value("Please verify your email before logging in."))
+                .andExpect(jsonPath("$.path").value("/api/v1/auth/login"))
+                .andExpect(jsonPath("$.accessToken").doesNotExist())
+                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("refresh_token=;")))
+                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("Max-Age=0")));
+    }
+
+    @Test
+    void refreshForUnverifiedCoupleReturns403EmailNotVerifiedAndClearsTheCookie() throws Exception {
+        when(authService.refresh("old-refresh-token")).thenThrow(new ForbiddenException(
+                AuthService.EMAIL_NOT_VERIFIED, AuthErrorCodes.EMAIL_NOT_VERIFIED));
+
+        mockMvc.perform(post("/api/v1/auth/refresh").cookie(new Cookie("refresh_token", "old-refresh-token")))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("EMAIL_NOT_VERIFIED"))
+                .andExpect(jsonPath("$.message").value("Please verify your email before logging in."))
+                .andExpect(jsonPath("$.accessToken").doesNotExist())
                 .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("refresh_token=;")))
                 .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("Path=/api/v1/auth")))
                 .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("Max-Age=0")));
@@ -642,6 +768,23 @@ class AuthControllerTest {
         mockMvc.perform(get("/api/v1/auth/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.emailVerified").value(false));
+    }
+
+    // The valid couple body with some fields replaced; "omit" leaves the key out
+    private static String coupleBody(Map<String, String> overrides) {
+        Map<String, String> fields = new LinkedHashMap<>();
+        for (String key : new String[] { "email", "password", "brideName", "groomName", "phone", "acceptedTerms" }) {
+            fields.put(key, overrides.getOrDefault(key, VALID_COUPLE_FIELDS.get(key)));
+        }
+        return fields.entrySet().stream()
+                .filter(e -> !"omit".equals(e.getValue()))
+                .map(e -> "\"" + e.getKey() + "\": " + e.getValue())
+                .collect(Collectors.joining(", ", "{", "}"));
+    }
+
+    private static UserResponse couple(Long id) {
+        return new UserResponse(id, "couple@example.com", Role.COUPLE, "Nimali & Kasun", "+94771234567", "ACTIVE",
+                false, Instant.parse("2026-12-20T10:00:00Z"), null, "Nimali", "Kasun");
     }
 
     private static UserResponse user(Long id, String email, Role role) {

@@ -10,6 +10,8 @@ public final class AuthErrorCodes {
     public static final String RESEND_COOLDOWN = "RESEND_COOLDOWN";
     public static final String VENDOR_REAPPLY_COOLDOWN = "VENDOR_REAPPLY_COOLDOWN";
     public static final String VENDOR_APPLICATION_UNDER_REVIEW = "VENDOR_APPLICATION_UNDER_REVIEW";
+    // Login/refresh 403 for a couple who hasn't entered the email code yet (SMW-94)
+    public static final String EMAIL_NOT_VERIFIED = "EMAIL_NOT_VERIFIED";
 
     private AuthErrorCodes() {
     }

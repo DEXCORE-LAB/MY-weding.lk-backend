@@ -104,7 +104,7 @@ public class DevVendorSeeder implements ApplicationRunner {
         emails.add(DEMO_COUPLE_EMAIL);
         List<String> taken = emails.stream().filter(userService::existsByEmail).toList();
         if (!taken.isEmpty()) {
-            log.warn("Demo emails already in use ({}), demo vendors not created", taken);
+            log.warn("{} demo email(s) already in use, demo vendors not created", taken.size());
             return;
         }
 
@@ -127,8 +127,8 @@ public class DevVendorSeeder implements ApplicationRunner {
         }
         addHiddenPackages(firstPhotographer, coupleId);
 
-        log.info("Created {} demo vendors ({} approved, {} pending) and demo couple {}",
-                number, APPROVED.size(), PENDING.size(), DEMO_COUPLE_EMAIL);
+        log.info("Created {} demo vendors ({} approved, {} pending) and demo couple user {}",
+                number, APPROVED.size(), PENDING.size(), coupleId);
     }
 
     // Demo accounts seeded before SMW-51 are still unverified; does nothing for the rest

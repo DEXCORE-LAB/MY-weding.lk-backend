@@ -18,6 +18,7 @@ import com.startmywedding.common.exception.ForbiddenException;
 import com.startmywedding.common.response.ErrorResponse;
 import com.startmywedding.common.security.AuthenticatedUser;
 import com.startmywedding.common.security.Role;
+import com.startmywedding.modules.auth.dto.request.CoupleRegisterRequest;
 import com.startmywedding.modules.auth.dto.request.ForgotPasswordRequest;
 import com.startmywedding.modules.auth.dto.request.LoginRequest;
 import com.startmywedding.modules.auth.dto.request.RegisterRequest;
@@ -50,11 +51,12 @@ public class AuthController {
         this.refreshTokenCookies = refreshTokenCookies;
     }
 
-    @Operation(summary = "Register a couple account")
+    @Operation(summary = "Register a couple account with bride/groom names, a Sri Lankan mobile number and "
+            + "accepted terms. Emails a 6-digit code; no login")
     @PostMapping("/register/couple")
     @ResponseStatus(HttpStatus.CREATED)
-    public UserResponse registerCouple(@Valid @RequestBody RegisterRequest request) {
-        return authService.register(request, Role.COUPLE);
+    public UserResponse registerCouple(@Valid @RequestBody CoupleRegisterRequest request) {
+        return authService.registerCouple(request);
     }
 
     @Operation(summary = "Register a vendor account (user only, the vendor profile comes later). "

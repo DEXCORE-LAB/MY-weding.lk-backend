@@ -43,6 +43,7 @@ import com.startmywedding.common.security.JwtProperties;
 import com.startmywedding.common.security.JwtService;
 import com.startmywedding.common.security.Role;
 import com.startmywedding.modules.auth.config.AuthProperties;
+import com.startmywedding.modules.auth.dto.request.CoupleRegisterRequest;
 import com.startmywedding.modules.auth.dto.request.LoginRequest;
 import com.startmywedding.modules.auth.dto.request.RegisterRequest;
 import com.startmywedding.modules.auth.dto.response.VerifyEmailResponse;
@@ -82,6 +83,7 @@ class AuthServiceTest {
     @Test
     void loginWithCorrectPasswordReturnsTokens() {
         when(userService.findAccountByEmail("couple@example.com")).thenReturn(Optional.of(account(true)));
+        when(userService.getById(1L)).thenReturn(profile(true));
         when(refreshTokenService.create(1L)).thenReturn("raw-refresh-token");
 
         AuthService.LoginResult result = authService.login(new LoginRequest("couple@example.com", "Password1"));
@@ -140,6 +142,7 @@ class AuthServiceTest {
     void refreshReturnsNewAccessTokenAndNewRefreshToken() {
         when(refreshTokenService.consume("old-refresh-token")).thenReturn(1L);
         when(userService.findAccountById(1L)).thenReturn(Optional.of(account(true)));
+        when(userService.getById(1L)).thenReturn(profile(true));
         when(refreshTokenService.create(1L)).thenReturn("new-refresh-token");
 
         AuthService.RefreshResult result = authService.refresh("old-refresh-token");
@@ -172,6 +175,8 @@ class AuthServiceTest {
 
         assertThat(result.body().user().role()).isEqualTo(Role.VENDOR);
         assertThat(result.refreshToken()).isEqualTo("raw-refresh-token");
+        // Vendors keep their own status rule; the couple email check never runs for them
+        verify(userService, never()).getById(anyLong());
     }
 
     @Test
@@ -215,14 +220,104 @@ class AuthServiceTest {
                 .satisfies(ex -> assertThat(((ForbiddenException) ex).getCode()).isNull());
     }
 
+    // ---- couples: login and refresh only once the email is verified (SMW-94) ----
+
     @Test
-    void unverifiedCoupleCanStillLogIn() {
-        // account(true) is a couple; email_verified isn't checked for couples (PM decision)
+    void unverifiedCoupleGets403EmailNotVerifiedAndNoTokens() {
+        unverifiedActiveUser();
+
+        assertThatThrownBy(() -> authService.login(new LoginRequest("couple@example.com", "Password1")))
+                .isInstanceOf(ForbiddenException.class)
+                .hasMessage("Please verify your email before logging in.")
+                .satisfies(ex -> assertThat(((ForbiddenException) ex).getCode()).isEqualTo("EMAIL_NOT_VERIFIED"));
+        verify(refreshTokenService, never()).create(anyLong());
+    }
+
+    @Test
+    void unverifiedCoupleWithWrongPasswordGetsThePlain401() {
+        // The 403 must not reveal the verification status before the password is checked
+        unverifiedActiveUser();
+
+        assertThatThrownBy(() -> authService.login(new LoginRequest("couple@example.com", "WrongPassword1")))
+                .isInstanceOf(UnauthorizedException.class)
+                .hasMessage("Invalid email or password");
+        verify(userService, never()).getById(anyLong());
+    }
+
+    @Test
+    void disabledUnverifiedCoupleGetsAccountDisabledFirst() {
+        when(userService.findAccountByEmail("couple@example.com")).thenReturn(Optional.of(account(false)));
+        when(userService.getById(1L)).thenReturn(profile(false));
+
+        assertThatThrownBy(() -> authService.login(new LoginRequest("couple@example.com", "Password1")))
+                .isInstanceOf(ForbiddenException.class)
+                .hasMessage("Account is disabled")
+                .satisfies(ex -> assertThat(((ForbiddenException) ex).getCode()).isNull());
+    }
+
+    @Test
+    void verifiedCoupleLogsIn() {
         when(userService.findAccountByEmail("couple@example.com")).thenReturn(Optional.of(account(true)));
+        when(userService.getById(1L)).thenReturn(profile(true));
         when(refreshTokenService.create(1L)).thenReturn("raw-refresh-token");
 
         assertThat(authService.login(new LoginRequest("couple@example.com", "Password1")).refreshToken())
                 .isEqualTo("raw-refresh-token");
+    }
+
+    @Test
+    void adminIsNeverCheckedForEmailVerification() {
+        when(userService.findAccountByEmail("admin@example.com")).thenReturn(Optional.of(
+                new UserAccount(3L, "admin@example.com", passwordHash, Role.ADMIN, "Admin", true)));
+        when(refreshTokenService.create(3L)).thenReturn("raw-refresh-token");
+
+        assertThat(authService.login(new LoginRequest("admin@example.com", "Password1")).refreshToken())
+                .isEqualTo("raw-refresh-token");
+        verify(userService, never()).getById(anyLong());
+    }
+
+    @Test
+    void unverifiedCoupleLoginLogsOnlyTheUserId() {
+        unverifiedActiveUser();
+        Logger logger = (Logger) LoggerFactory.getLogger(AuthService.class);
+        ListAppender<ILoggingEvent> logs = new ListAppender<>();
+        logs.start();
+        logger.addAppender(logs);
+        try {
+            assertThatThrownBy(() -> authService.login(new LoginRequest("couple@example.com", "Password1")))
+                    .isInstanceOf(ForbiddenException.class);
+        } finally {
+            logger.detachAppender(logs);
+        }
+
+        assertThat(logs.list).extracting(ILoggingEvent::getFormattedMessage)
+                .containsExactly("Login refused for unverified couple user 1")
+                .noneMatch(line -> line.contains("couple@example.com") || line.contains("Nimal"));
+    }
+
+    @Test
+    void refreshForAnUnverifiedCoupleRevokesEverythingAndReturns403WithTheCode() {
+        when(refreshTokenService.consume("old-refresh-token")).thenReturn(1L);
+        when(userService.findAccountById(1L)).thenReturn(Optional.of(account(true)));
+        when(userService.getById(1L)).thenReturn(profile(false));
+
+        assertThatThrownBy(() -> authService.refresh("old-refresh-token"))
+                .isInstanceOf(ForbiddenException.class)
+                .hasMessage("Please verify your email before logging in.")
+                .satisfies(ex -> assertThat(((ForbiddenException) ex).getCode()).isEqualTo("EMAIL_NOT_VERIFIED"));
+        verify(refreshTokenService).revokeAllForUser(1L);
+        verify(refreshTokenService, never()).create(anyLong());
+    }
+
+    @Test
+    void refreshForAVerifiedCoupleRevokesNothing() {
+        when(refreshTokenService.consume("old-refresh-token")).thenReturn(1L);
+        when(userService.findAccountById(1L)).thenReturn(Optional.of(account(true)));
+        when(userService.getById(1L)).thenReturn(profile(true));
+        when(refreshTokenService.create(1L)).thenReturn("new-refresh-token");
+
+        assertThat(authService.refresh("old-refresh-token").refreshToken()).isEqualTo("new-refresh-token");
+        verify(refreshTokenService, never()).revokeAllForUser(anyLong());
     }
 
     @Test
@@ -598,12 +693,11 @@ class AuthServiceTest {
     @Test
     @SuppressWarnings("unchecked")
     void registerEmailsTheCodeWithoutALink() {
-        RegisterRequest request = new RegisterRequest("couple@example.com", "Password1", "Nimal Perera", null);
-        UserResponse created = registered(1L, "couple@example.com", "Nimal Perera", Role.COUPLE);
-        when(userService.createUser(any(), any(), any(), any(), any())).thenReturn(created);
+        UserResponse created = couple(1L);
+        when(userService.createCouple(any(), any(), any(), any(), any(), any())).thenReturn(created);
         when(emailVerificationService.createCode(1L)).thenReturn("042913");
 
-        UserResponse result = authService.register(request, Role.COUPLE);
+        UserResponse result = authService.registerCouple(COUPLE_REQUEST);
 
         assertThat(result).isEqualTo(created);
         ArgumentCaptor<Map<String, Object>> model = ArgumentCaptor.forClass(Map.class);
@@ -611,16 +705,14 @@ class AuthServiceTest {
                 eq("verify-email"), model.capture());
         // Exactly these three, so no link sneaks back in
         assertThat(model.getValue()).containsExactlyInAnyOrderEntriesOf(Map.of(
-                "fullName", "Nimal Perera",
+                "fullName", "Nimali & Kasun",
                 "code", "042913",
                 "expiresInMinutes", 10L));
     }
 
     @Test
     void registerNeverLogsTheCode() {
-        RegisterRequest request = new RegisterRequest("couple@example.com", "Password1", "Nimal Perera", null);
-        when(userService.createUser(any(), any(), any(), any(), any()))
-                .thenReturn(registered(1L, "couple@example.com", "Nimal Perera", Role.COUPLE));
+        when(userService.createCouple(any(), any(), any(), any(), any(), any())).thenReturn(couple(1L));
         when(emailVerificationService.createCode(1L)).thenReturn("042913");
         // Also the failure path, which logs a warning
         doThrow(new IllegalStateException("SMTP down 042913")).when(emailService).send(anyString(), anyString(),
@@ -631,14 +723,18 @@ class AuthServiceTest {
         logs.start();
         logger.addAppender(logs);
         try {
-            authService.register(request, Role.COUPLE);
+            authService.registerCouple(COUPLE_REQUEST);
         } finally {
             logger.detachAppender(logs);
         }
 
         assertThat(logs.list).isNotEmpty();
         assertThat(logs.list).extracting(ILoggingEvent::getFormattedMessage)
-                .noneMatch(message -> message.contains("042913"));
+                .noneMatch(message -> message.contains("042913"))
+                // Ids only, never the couple's email, names or phone
+                .noneMatch(message -> message.contains("couple@example.com"))
+                .noneMatch(message -> message.contains("Nimali"))
+                .noneMatch(message -> message.contains("4567"));
     }
 
     @Test
@@ -658,35 +754,101 @@ class AuthServiceTest {
 
     @Test
     void registerStillSucceedsWhenTheCodeCantBeSaved() {
-        RegisterRequest request = new RegisterRequest("couple@example.com", "Password1", "Nimal Perera", null);
-        UserResponse created = registered(1L, "couple@example.com", "Nimal Perera", Role.COUPLE);
-        when(userService.createUser(any(), any(), any(), any(), any())).thenReturn(created);
+        UserResponse created = couple(1L);
+        when(userService.createCouple(any(), any(), any(), any(), any(), any())).thenReturn(created);
         when(emailVerificationService.createCode(1L)).thenThrow(new IllegalStateException("DB hiccup"));
 
-        assertThat(authService.register(request, Role.COUPLE)).isEqualTo(created);
+        assertThat(authService.registerCouple(COUPLE_REQUEST)).isEqualTo(created);
         verifyNoInteractions(emailService);
     }
 
     @Test
     void registerStillSucceedsWhenTheEmailFails() {
-        RegisterRequest request = new RegisterRequest("couple@example.com", "Password1", "Nimal Perera", null);
-        UserResponse created = registered(1L, "couple@example.com", "Nimal Perera", Role.COUPLE);
-        when(userService.createUser(any(), any(), any(), any(), any())).thenReturn(created);
+        UserResponse created = couple(1L);
+        when(userService.createCouple(any(), any(), any(), any(), any(), any())).thenReturn(created);
         when(emailVerificationService.createCode(1L)).thenReturn("042913");
         doThrow(new IllegalStateException("SMTP down")).when(emailService).send(anyString(), anyString(),
                 anyString(), any());
 
-        assertThat(authService.register(request, Role.COUPLE)).isEqualTo(created);
+        assertThat(authService.registerCouple(COUPLE_REQUEST)).isEqualTo(created);
     }
 
     @Test
     void failedRegistrationSendsNothing() {
-        RegisterRequest request = new RegisterRequest("couple@example.com", "Password1", "Nimal Perera", null);
-        when(userService.createUser(any(), any(), any(), any(), any()))
+        when(userService.createCouple(any(), any(), any(), any(), any(), any()))
                 .thenThrow(new DuplicateResourceException("Email already registered"));
 
-        assertThatThrownBy(() -> authService.register(request, Role.COUPLE))
+        assertThatThrownBy(() -> authService.registerCouple(COUPLE_REQUEST))
+                .isInstanceOf(DuplicateResourceException.class)
                 .hasMessage("Email already registered");
+        verifyNoInteractions(emailVerificationService, emailService);
+    }
+
+    // ---- register couple (SMW-94) ----
+
+    private static final CoupleRegisterRequest COUPLE_REQUEST = new CoupleRegisterRequest("couple@example.com",
+            "Password1", "Nimali", "Kasun", "077 123-4567", true);
+
+    @Test
+    void registerCoupleSavesNormalisedPhoneNamesAndTheTermsTime() {
+        when(userService.createCouple(any(), any(), any(), any(), any(), any())).thenReturn(couple(1L));
+        Instant before = Instant.now();
+
+        authService.registerCouple(COUPLE_REQUEST);
+
+        ArgumentCaptor<Instant> acceptedAt = ArgumentCaptor.forClass(Instant.class);
+        verify(userService).createCouple(eq("couple@example.com"), eq("Password1"), eq("Nimali"), eq("Kasun"),
+                eq("+94771234567"), acceptedAt.capture());
+        // Server time, taken during the call
+        assertThat(acceptedAt.getValue()).isBetween(before, Instant.now());
+        verify(userService, never()).createUser(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void registerCoupleNormalisesEveryAcceptedPhoneFormat() {
+        when(userService.createCouple(any(), any(), any(), any(), any(), any())).thenReturn(couple(1L));
+
+        for (String phone : new String[] { "+94 77 123 4567", "+94771234567", "0771234567", "771234567" }) {
+            authService.registerCouple(new CoupleRegisterRequest("couple@example.com", "Password1",
+                    "Nimali", "Kasun", phone, true));
+        }
+
+        verify(userService, times(4)).createCouple(any(), any(), any(), any(), eq("+94771234567"), any());
+    }
+
+    @Test
+    void registerCoupleRefusesABadPhoneOrUnacceptedTermsEvenWithoutValidation() {
+        CoupleRegisterRequest badPhone = new CoupleRegisterRequest("couple@example.com", "Password1",
+                "Nimali", "Kasun", "94771234567", true);
+        CoupleRegisterRequest noTerms = new CoupleRegisterRequest("couple@example.com", "Password1",
+                "Nimali", "Kasun", "0771234567", false);
+
+        assertThatThrownBy(() -> authService.registerCouple(badPhone)).isInstanceOf(BadRequestException.class);
+        assertThatThrownBy(() -> authService.registerCouple(noTerms)).isInstanceOf(BadRequestException.class);
+        verify(userService, never()).createCouple(any(), any(), any(), any(), any(), any());
+        verifyNoInteractions(emailVerificationService, emailService);
+    }
+
+    @Test
+    void registerCodeIsMadeOnlyAfterTheCoupleExists() {
+        when(userService.createCouple(any(), any(), any(), any(), any(), any())).thenReturn(couple(1L));
+        when(emailVerificationService.createCode(1L)).thenReturn("042913");
+
+        authService.registerCouple(COUPLE_REQUEST);
+
+        InOrder order = inOrder(userService, emailVerificationService, emailService);
+        order.verify(userService).createCouple(any(), any(), any(), any(), any(), any());
+        order.verify(emailVerificationService).createCode(1L);
+        order.verify(emailService).send(eq("couple@example.com"), anyString(), eq("verify-email"), any());
+    }
+
+    @Test
+    void theOldRegisterNoLongerCreatesCouples() {
+        RegisterRequest request = new RegisterRequest("couple@example.com", "Password1", "Nimal Perera", null);
+
+        assertThatThrownBy(() -> authService.register(request, Role.COUPLE))
+                .isInstanceOf(IllegalArgumentException.class);
+        verify(userService, never()).createUser(any(), any(), any(), any(), any());
         verifyNoInteractions(emailVerificationService, emailService);
     }
 
@@ -809,11 +971,12 @@ class AuthServiceTest {
 
     @Test
     void coupleRegisterNeverReappliesAVendorAccount() {
-        RegisterRequest request = new RegisterRequest("vendor@example.com", "Password1", "Nimal Perera", null);
-        when(userService.createUser(any(), any(), any(), any(), any()))
+        CoupleRegisterRequest request = new CoupleRegisterRequest("vendor@example.com", "Password1",
+                "Nimali", "Kasun", "0771234567", true);
+        when(userService.createCouple(any(), any(), any(), any(), any(), any()))
                 .thenThrow(new DuplicateResourceException("Email already registered"));
 
-        assertThatThrownBy(() -> authService.register(request, Role.COUPLE))
+        assertThatThrownBy(() -> authService.registerCouple(request))
                 .hasMessage("Email already registered");
         verify(userService, never()).restartVendorRegistration(anyLong(), any(), any(), any());
     }
@@ -840,6 +1003,11 @@ class AuthServiceTest {
         return new UserResponse(id, email, role, fullName, null, "ACTIVE", false,
                 Instant.parse("2026-12-03T10:00:00Z"),
                 role == Role.VENDOR ? VendorAccountStatus.EMAIL_NOT_VERIFIED : null);
+    }
+
+    private static UserResponse couple(Long id) {
+        return new UserResponse(id, "couple@example.com", Role.COUPLE, "Nimali & Kasun", "+94771234567", "ACTIVE",
+                false, Instant.parse("2026-12-20T10:00:00Z"), null, "Nimali", "Kasun");
     }
 
     private void unverifiedActiveUser() {

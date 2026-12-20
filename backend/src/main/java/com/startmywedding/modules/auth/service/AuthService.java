@@ -1,6 +1,7 @@
 package com.startmywedding.modules.auth.service;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -22,11 +23,13 @@ import com.startmywedding.common.exception.UnauthorizedException;
 import com.startmywedding.common.security.JwtService;
 import com.startmywedding.common.security.Role;
 import com.startmywedding.modules.auth.config.AuthProperties;
+import com.startmywedding.modules.auth.dto.request.CoupleRegisterRequest;
 import com.startmywedding.modules.auth.dto.request.LoginRequest;
 import com.startmywedding.modules.auth.dto.request.RegisterRequest;
 import com.startmywedding.modules.auth.dto.response.AccessTokenResponse;
 import com.startmywedding.modules.auth.dto.response.LoginResponse;
 import com.startmywedding.modules.auth.dto.response.VerifyEmailResponse;
+import com.startmywedding.modules.auth.validation.SriLankanPhoneNumbers;
 import com.startmywedding.modules.user.dto.UserAccount;
 import com.startmywedding.modules.user.dto.response.UserResponse;
 import com.startmywedding.modules.user.entity.VendorAccountStatus;
@@ -39,6 +42,7 @@ public class AuthService {
     public static final String INVALID_CREDENTIALS = "Invalid email or password";
     public static final String ACCOUNT_DISABLED = "Account is disabled";
     public static final String APPLICATION_UNDER_REVIEW = "Your application is already under review.";
+    public static final String EMAIL_NOT_VERIFIED = "Please verify your email before logging in.";
 
     static final String RESET_EMAIL_SUBJECT = "Reset your Start My Wedding password";
     static final String RESET_EMAIL_TEMPLATE = "password-reset";
@@ -82,22 +86,37 @@ public class AuthService {
     }
 
     /**
+     * Couple sign-up (SMW-94). No @Transactional: createCouple has committed the user before the
+     * verification code is made. Any existing email -> 409 from createCouple. Never logs anyone in.
+     */
+    public UserResponse registerCouple(CoupleRegisterRequest request) {
+        // The request validation already checked both; this is only a second line of defence
+        if (!Boolean.TRUE.equals(request.acceptedTerms())) {
+            throw new BadRequestException("The terms must be accepted");
+        }
+        String phone = SriLankanPhoneNumbers.normalise(request.phone())
+                .orElseThrow(() -> new BadRequestException("Invalid phone number"));
+
+        UserResponse user = userService.createCouple(request.email(), request.password(), request.brideName(),
+                request.groomName(), phone, Instant.now());
+        sendVerificationEmail(user.id(), user.email(), user.fullName());
+        return user;
+    }
+
+    /**
+     * Vendor sign-up only (couples use registerCouple, admins never register).
      * No @Transactional: createUser has committed the user before the verification code is made.
      * A vendor email that isn't approved or under review can register again (re-apply, SMW-90).
      * Never logs anyone in.
      */
     public UserResponse register(RegisterRequest request, Role role) {
-        // Admins are never created through registration.
-        if (role == Role.ADMIN) {
-            throw new IllegalArgumentException("Admins can't register");
+        if (role != Role.VENDOR) {
+            throw new IllegalArgumentException("Only vendors register here");
         }
-        if (role == Role.VENDOR) {
-            Optional<UserAccount> existing = userService.findAccountByEmail(request.email());
-            if (existing.isPresent()) {
-                return reapplyAsVendor(existing.get(), request);
-            }
+        Optional<UserAccount> existing = userService.findAccountByEmail(request.email());
+        if (existing.isPresent()) {
+            return reapplyAsVendor(existing.get(), request);
         }
-        // Couples: any existing email -> 409 from createUser
         UserResponse user = userService.createUser(request.email(), request.password(), request.fullName(),
                 request.phone(), role);
         sendVerificationEmail(user.id(), user.email(), user.fullName());
@@ -161,6 +180,11 @@ public class AuthService {
             log.info("Login refused for vendor user {}: {}", user.id(), block.get());
             throw block.get().toException();
         }
+        // Couples must enter the email code first (SMW-94); still after the password check
+        if (isUnverifiedCouple(user)) {
+            log.info("Login refused for unverified couple user {}", user.id());
+            throw emailNotVerified();
+        }
 
         String accessToken = jwtService.generateAccessToken(user.id(), user.email(), user.role());
         String refreshToken = refreshTokenService.create(user.id());
@@ -186,6 +210,12 @@ public class AuthService {
             refreshTokenService.revokeAllForUser(userId);
             log.info("Refresh refused for vendor user {}: {}", userId, block.get());
             throw block.get().toException();
+        }
+        // An old session from before SMW-94 can't skip the email check either
+        if (isUnverifiedCouple(user)) {
+            refreshTokenService.revokeAllForUser(userId);
+            log.info("Refresh refused for unverified couple user {}", userId);
+            throw emailNotVerified();
         }
 
         String accessToken = jwtService.generateAccessToken(user.id(), user.email(), user.role());
@@ -348,6 +378,15 @@ public class AuthService {
             return Optional.empty();
         }
         return VendorLoginBlock.forStatus(user.vendorStatus());
+    }
+
+    // Only couples are checked; vendors have their own status and admins are seeded verified
+    private boolean isUnverifiedCouple(UserAccount user) {
+        return user.role() == Role.COUPLE && !userService.getById(user.id()).emailVerified();
+    }
+
+    private static ForbiddenException emailNotVerified() {
+        return new ForbiddenException(EMAIL_NOT_VERIFIED, AuthErrorCodes.EMAIL_NOT_VERIFIED);
     }
 
     private long expiresInSeconds() {

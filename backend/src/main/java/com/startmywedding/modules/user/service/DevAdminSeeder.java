@@ -44,12 +44,15 @@ public class DevAdminSeeder implements ApplicationRunner {
         }
         if (userService.existsByEmail(adminEmail)) {
             // Admins made before SMW-51 start unverified, so fix them here too
-            userService.findAccountByEmail(adminEmail).ifPresent(admin -> userService.markEmailVerified(admin.id()));
-            log.info("Dev admin {} already exists", adminEmail);
+            userService.findAccountByEmail(adminEmail).ifPresent(admin -> {
+                userService.markEmailVerified(admin.id());
+                // Ids only in logs, never the email
+                log.info("Dev admin user {} already exists", admin.id());
+            });
             return;
         }
         Long adminId = userService.createUser(adminEmail, adminPassword, "Dev Admin", null, Role.ADMIN).id();
         userService.markEmailVerified(adminId);
-        log.info("Created dev admin {}", adminEmail);
+        log.info("Created dev admin user {}", adminId);
     }
 }
