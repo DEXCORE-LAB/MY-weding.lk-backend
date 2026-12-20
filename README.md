@@ -101,6 +101,7 @@ message text (messages may change). The key is left out when there is no code.
 | POST `/api/v1/auth/verify-email` | 400 | `VERIFICATION_CODE_LOCKED` | too many attempts; request a new code |
 | POST `/api/v1/auth/resend-verification` | 429 | `RESEND_COOLDOWN` | a code was sent less than 60s ago; wait `Retry-After` seconds |
 | POST `/api/v1/auth/register/vendor` | 429 | `VENDOR_REAPPLY_COOLDOWN` | re-apply within 60s of the last code; wait `Retry-After` seconds |
+| POST `/api/v1/auth/login`, `/register/couple`, `/register/vendor`, `/verify-email`, `/resend-verification`, `/forgot-password`, `/reset-password` | 429 | `RATE_LIMIT_EXCEEDED` | too many attempts from this IP or for this email (see "Rate limits" below); wait `Retry-After` seconds |
 | POST `/api/v1/auth/register/vendor` | 409 | `VENDOR_APPLICATION_UNDER_REVIEW` | the application is waiting for an admin |
 | POST `/api/v1/auth/login`, `/refresh` | 403 | `VENDOR_REGISTRATION_INCOMPLETE` | vendor hasn't verified the email or submitted the application |
 | POST `/api/v1/auth/login`, `/refresh` | 403 | `VENDOR_PENDING_REVIEW` | vendor application under review |
@@ -122,6 +123,73 @@ Validation errors (400) have no `code` either: use `fieldErrors[].field`.
 Every 403 from `/login` and `/refresh` also clears the refresh cookie (`Set-Cookie: refresh_token=; Max-Age=0`),
 and a refused `/refresh` revokes all of that user's refresh tokens. `EMAIL_NOT_VERIFIED` comes only after
 the password was right: a wrong password is always the plain 401 "Invalid email or password".
+
+### Rate limits (public auth endpoints)
+
+The public auth endpoints are limited per client IP and per email (Bucket4j, kept in memory). Over a limit
+the answer is **429** with `code` `RATE_LIMIT_EXCEEDED`, the message "Too many attempts. Please try again
+in N seconds." and the header `Retry-After: N` (seconds; CORS exposes it, so the frontend can read it and
+show a countdown). The request is refused before anything else runs: no password check, no email, and the
+answer is the same for a registered and an unknown email.
+
+| Endpoint (POST `/api/v1/auth/...`) | Per IP | Per email |
+|---|---|---|
+| `/login` | 30 per 15 min | 10 per 15 min |
+| `/register/couple` | 10 per hour, 30 per day | 3 per hour |
+| `/register/vendor` | 10 per hour, 30 per day | 3 per hour |
+| `/verify-email` | 30 per 15 min | 10 per 15 min, 30 per day |
+| `/resend-verification` | 10 per hour | 5 per hour, 10 per day |
+| `/forgot-password` | 10 per hour | 3 per hour, 10 per day |
+| `/reset-password` | 10 per hour | — (the body has no email) |
+
+- The limits live in `backend/src/main/resources/application.properties` under `app.rate-limit.*`, e.g.
+  `app.rate-limit.login.email=10/15m` or `app.rate-limit.forgot-password.email=3/1h,10/24h` (units `s`, `m`,
+  `h`, `d`; with several windows every one must have room). A missing or malformed value stops the app at
+  startup. `app.rate-limit.enabled=true` in every profile, dev included; only tests use smaller limits.
+- Emails are counted trimmed and lowercase, so `A@x.com` and `a@x.com` share one budget. Every login
+  attempt counts, right or wrong password. Requests with an invalid body (400) don't count.
+- A refused request uses no budget. Tokens come back gradually (greedy refill), not all at once at the
+  end of the window.
+- Logs show only the rule and the path ("Rate limit LOGIN_EMAIL hit on /api/v1/auth/login"), never the IP
+  or the email.
+
+How this fits with the older rules (they all still apply, the rate limit is checked first):
+
+- `RESEND_COOLDOWN`: under the rate limit, `/resend-verification` still answers 429 `RESEND_COOLDOWN` when
+  a code was sent less than 60 seconds ago. The rate limit adds a cap on top: at most 5 codes per hour and
+  10 per day for one email, so nobody can flood an inbox through this public endpoint.
+- 5 tries per code: each code still locks after 5 wrong tries (`VERIFICATION_CODE_LOCKED`). With the new
+  caps (10 per 15 min and 30 per day on `/verify-email`, 10 new codes per day) slow guessing goes from
+  thousands of guesses a day to at most 30.
+- `VENDOR_REAPPLY_COOLDOWN` (60 s on `/register/vendor`) is unchanged.
+
+#### Client IP, proxies and Docker
+
+- The client IP is the TCP peer address (`request.getRemoteAddr()`). The `X-Forwarded-For` header is
+  **ignored**: anyone can send it, so trusting it would let a client pick a fresh IP for every request.
+- When prod runs behind a reverse proxy or load balancer, every request would come from the proxy's IP and
+  all users would share one IP budget. Then let Tomcat take the real IP from the proxy, and only from it:
+
+  ```properties
+  server.forward-headers-strategy=native
+  # regex of the proxy addresses that may set X-Forwarded-For (example: one proxy on 10.0.0.5)
+  server.tomcat.remoteip.internal-proxies=10\\.0\\.0\\.5
+  ```
+
+  `getRemoteAddr()` then returns the client's IP, and the code doesn't change.
+- Docker Desktop (Windows/Mac) may show every request as coming from the same gateway IP (e.g.
+  `172.18.0.1`). Local testing through Docker therefore shares **one** IP budget: if you hit a 429 while
+  testing, wait `Retry-After` seconds or restart the backend (the limits are in memory).
+- Before go-live, check on the prod Linux host that requests really arrive with different
+  client IPs (e.g. a temporary log of `getRemoteAddr()` from two networks). If they all show the same IP,
+  set up the proxy settings above before launch.
+
+#### More than one instance
+
+The counters are kept in memory in each backend instance, which is right for the one instance we run
+today. With two or more instances behind a load balancer each one counts on its own, so the real limit
+becomes N times higher. Then the buckets need a shared store: Bucket4j's `ProxyManager` with Redis or
+JDBC (MySQL). Redis isn't decided yet; this is a later decision, not part of SMW-106.
 
 ### Couple sign-up (POST `/api/v1/auth/register/couple`)
 
