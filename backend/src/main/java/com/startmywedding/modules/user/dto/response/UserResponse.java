@@ -18,5 +18,14 @@ public record UserResponse(
         boolean emailVerified,
         Instant createdAt,
         // SMW-90: null for couples and admins
-        VendorAccountStatus vendorStatus) {
+        VendorAccountStatus vendorStatus,
+        // SMW-94: couples only, null for older couples and everyone else
+        String brideName,
+        String groomName) {
+
+    // Without couple names, for vendors and admins (and older tests)
+    public UserResponse(Long id, String email, Role role, String fullName, String phone, String status,
+            boolean emailVerified, Instant createdAt, VendorAccountStatus vendorStatus) {
+        this(id, email, role, fullName, phone, status, emailVerified, createdAt, vendorStatus, null, null);
+    }
 }

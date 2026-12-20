@@ -1,5 +1,6 @@
 package com.startmywedding.modules.user.entity;
 
+import java.time.Instant;
 import java.util.Locale;
 
 import org.hibernate.annotations.JdbcTypeCode;
@@ -44,8 +45,18 @@ public class User extends BaseEntity {
     @Column(name = "role", nullable = false, length = 20)
     private Role role;
 
-    @Column(name = "full_name", nullable = false, length = 100)
+    // For couples: "Bride & Groom" (SMW-94)
+    @Column(name = "full_name", nullable = false, length = 125)
     private String fullName;
+
+    // SMW-94: couples only, null for everyone else. No setters: use setCoupleNames.
+    @Setter(AccessLevel.NONE)
+    @Column(name = "bride_name", length = 60)
+    private String brideName;
+
+    @Setter(AccessLevel.NONE)
+    @Column(name = "groom_name", length = 60)
+    private String groomName;
 
     // Optional for now.
     @Column(name = "phone", length = 20)
@@ -67,8 +78,21 @@ public class User extends BaseEntity {
     @Column(name = "vendor_status", length = 30)
     private VendorAccountStatus vendorStatus;
 
+    // SMW-94: when the user ticked "I accept the terms" at sign-up; null for older accounts
+    @Column(name = "terms_accepted_at")
+    private Instant termsAcceptedAt;
+
     public void setEmail(String email) {
         this.email = email == null ? null : email.trim().toLowerCase(Locale.ROOT);
+    }
+
+    // Couples only (the database CHECK says the same)
+    public void setCoupleNames(String brideName, String groomName) {
+        if (role != Role.COUPLE) {
+            throw new IllegalStateException("Only couples have bride and groom names");
+        }
+        this.brideName = brideName;
+        this.groomName = groomName;
     }
 
     // A new vendor account starts here; called once, when the user is created

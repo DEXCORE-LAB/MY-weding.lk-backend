@@ -47,6 +47,31 @@ public class UserService {
 
     @Transactional
     public UserResponse createUser(String email, String rawPassword, String fullName, String phone, Role role) {
+        User user = newUser(email, rawPassword, fullName, phone, role);
+        if (role == Role.VENDOR) {
+            user.startVendorRegistration();
+        }
+        return save(user);
+    }
+
+    /**
+     * Couple sign-up (SMW-94). The caller has already checked the request: names are trimmed and
+     * valid, the phone is normalised (+94XXXXXXXXX) and the terms were accepted at termsAcceptedAt.
+     * Full name becomes "Bride & Groom". Same 409 as createUser for a taken email.
+     */
+    @Transactional
+    public UserResponse createCouple(String email, String rawPassword, String brideName, String groomName,
+            String phone, Instant termsAcceptedAt) {
+        String bride = brideName.trim();
+        String groom = groomName.trim();
+        User user = newUser(email, rawPassword, bride + " & " + groom, phone, Role.COUPLE);
+        user.setCoupleNames(bride, groom);
+        user.setTermsAcceptedAt(termsAcceptedAt);
+        return save(user);
+    }
+
+    // Shared by createUser and createCouple; nothing is saved yet
+    private User newUser(String email, String rawPassword, String fullName, String phone, Role role) {
         String normalizedEmail = normalizeEmail(email);
         if (userRepository.existsByEmail(normalizedEmail)) {
             throw new DuplicateResourceException(EMAIL_ALREADY_REGISTERED);
@@ -61,10 +86,10 @@ public class UserService {
         user.setFullName(fullName.trim());
         user.setPhone(phone == null || phone.isBlank() ? null : phone.trim());
         user.setRole(role);
-        if (role == Role.VENDOR) {
-            user.startVendorRegistration();
-        }
+        return user;
+    }
 
+    private UserResponse save(User user) {
         try {
             return toResponse(userRepository.saveAndFlush(user));
         } catch (DataIntegrityViolationException ex) {
@@ -171,6 +196,6 @@ public class UserService {
     private static UserResponse toResponse(User user) {
         return new UserResponse(user.getId(), user.getEmail(), user.getRole(), user.getFullName(),
                 user.getPhone(), user.getStatus().name(), user.isEmailVerified(), user.getCreatedAt(),
-                user.getVendorStatus());
+                user.getVendorStatus(), user.getBrideName(), user.getGroomName());
     }
 }
