@@ -42,6 +42,7 @@ public class AuthService {
     public static final String INVALID_CREDENTIALS = "Invalid email or password";
     public static final String ACCOUNT_DISABLED = "Account is disabled";
     public static final String APPLICATION_UNDER_REVIEW = "Your application is already under review.";
+    public static final String EMAIL_NOT_VERIFIED = "Please verify your email before logging in.";
 
     static final String RESET_EMAIL_SUBJECT = "Reset your Start My Wedding password";
     static final String RESET_EMAIL_TEMPLATE = "password-reset";
@@ -179,6 +180,11 @@ public class AuthService {
             log.info("Login refused for vendor user {}: {}", user.id(), block.get());
             throw block.get().toException();
         }
+        // Couples must enter the email code first (SMW-94); still after the password check
+        if (isUnverifiedCouple(user)) {
+            log.info("Login refused for unverified couple user {}", user.id());
+            throw emailNotVerified();
+        }
 
         String accessToken = jwtService.generateAccessToken(user.id(), user.email(), user.role());
         String refreshToken = refreshTokenService.create(user.id());
@@ -204,6 +210,12 @@ public class AuthService {
             refreshTokenService.revokeAllForUser(userId);
             log.info("Refresh refused for vendor user {}: {}", userId, block.get());
             throw block.get().toException();
+        }
+        // An old session from before SMW-94 can't skip the email check either
+        if (isUnverifiedCouple(user)) {
+            refreshTokenService.revokeAllForUser(userId);
+            log.info("Refresh refused for unverified couple user {}", userId);
+            throw emailNotVerified();
         }
 
         String accessToken = jwtService.generateAccessToken(user.id(), user.email(), user.role());
@@ -366,6 +378,15 @@ public class AuthService {
             return Optional.empty();
         }
         return VendorLoginBlock.forStatus(user.vendorStatus());
+    }
+
+    // Only couples are checked; vendors have their own status and admins are seeded verified
+    private boolean isUnverifiedCouple(UserAccount user) {
+        return user.role() == Role.COUPLE && !userService.getById(user.id()).emailVerified();
+    }
+
+    private static ForbiddenException emailNotVerified() {
+        return new ForbiddenException(EMAIL_NOT_VERIFIED, AuthErrorCodes.EMAIL_NOT_VERIFIED);
     }
 
     private long expiresInSeconds() {

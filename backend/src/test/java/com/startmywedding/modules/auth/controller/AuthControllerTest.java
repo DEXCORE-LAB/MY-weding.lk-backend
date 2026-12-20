@@ -374,6 +374,41 @@ class AuthControllerTest {
     }
 
     @Test
+    void loginUnverifiedCoupleReturns403EmailNotVerifiedAndClearsTheCookie() throws Exception {
+        when(authService.login(any())).thenThrow(new ForbiddenException(
+                AuthService.EMAIL_NOT_VERIFIED, AuthErrorCodes.EMAIL_NOT_VERIFIED));
+
+        mockMvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"email": "couple@example.com", "password": "Password1"}
+                        """))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.status").value(403))
+                .andExpect(jsonPath("$.error").value("Forbidden"))
+                .andExpect(jsonPath("$.code").value("EMAIL_NOT_VERIFIED"))
+                .andExpect(jsonPath("$.message").value("Please verify your email before logging in."))
+                .andExpect(jsonPath("$.path").value("/api/v1/auth/login"))
+                .andExpect(jsonPath("$.accessToken").doesNotExist())
+                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("refresh_token=;")))
+                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("Max-Age=0")));
+    }
+
+    @Test
+    void refreshForUnverifiedCoupleReturns403EmailNotVerifiedAndClearsTheCookie() throws Exception {
+        when(authService.refresh("old-refresh-token")).thenThrow(new ForbiddenException(
+                AuthService.EMAIL_NOT_VERIFIED, AuthErrorCodes.EMAIL_NOT_VERIFIED));
+
+        mockMvc.perform(post("/api/v1/auth/refresh").cookie(new Cookie("refresh_token", "old-refresh-token")))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("EMAIL_NOT_VERIFIED"))
+                .andExpect(jsonPath("$.message").value("Please verify your email before logging in."))
+                .andExpect(jsonPath("$.accessToken").doesNotExist())
+                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("refresh_token=;")))
+                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("Path=/api/v1/auth")))
+                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("Max-Age=0")));
+    }
+
+    @Test
     void refreshForDisabledUserNowClearsTheCookieToo() throws Exception {
         // The gap found in SMW-90 Step 0: the 403 used to leave the cookie in the browser
         when(authService.refresh("old-refresh-token")).thenThrow(new ForbiddenException(AuthService.ACCOUNT_DISABLED));

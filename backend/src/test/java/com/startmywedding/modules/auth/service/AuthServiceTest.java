@@ -83,6 +83,7 @@ class AuthServiceTest {
     @Test
     void loginWithCorrectPasswordReturnsTokens() {
         when(userService.findAccountByEmail("couple@example.com")).thenReturn(Optional.of(account(true)));
+        when(userService.getById(1L)).thenReturn(profile(true));
         when(refreshTokenService.create(1L)).thenReturn("raw-refresh-token");
 
         AuthService.LoginResult result = authService.login(new LoginRequest("couple@example.com", "Password1"));
@@ -141,6 +142,7 @@ class AuthServiceTest {
     void refreshReturnsNewAccessTokenAndNewRefreshToken() {
         when(refreshTokenService.consume("old-refresh-token")).thenReturn(1L);
         when(userService.findAccountById(1L)).thenReturn(Optional.of(account(true)));
+        when(userService.getById(1L)).thenReturn(profile(true));
         when(refreshTokenService.create(1L)).thenReturn("new-refresh-token");
 
         AuthService.RefreshResult result = authService.refresh("old-refresh-token");
@@ -173,6 +175,8 @@ class AuthServiceTest {
 
         assertThat(result.body().user().role()).isEqualTo(Role.VENDOR);
         assertThat(result.refreshToken()).isEqualTo("raw-refresh-token");
+        // Vendors keep their own status rule; the couple email check never runs for them
+        verify(userService, never()).getById(anyLong());
     }
 
     @Test
@@ -216,14 +220,104 @@ class AuthServiceTest {
                 .satisfies(ex -> assertThat(((ForbiddenException) ex).getCode()).isNull());
     }
 
+    // ---- couples: login and refresh only once the email is verified (SMW-94) ----
+
     @Test
-    void unverifiedCoupleCanStillLogIn() {
-        // account(true) is a couple; email_verified isn't checked for couples (PM decision)
+    void unverifiedCoupleGets403EmailNotVerifiedAndNoTokens() {
+        unverifiedActiveUser();
+
+        assertThatThrownBy(() -> authService.login(new LoginRequest("couple@example.com", "Password1")))
+                .isInstanceOf(ForbiddenException.class)
+                .hasMessage("Please verify your email before logging in.")
+                .satisfies(ex -> assertThat(((ForbiddenException) ex).getCode()).isEqualTo("EMAIL_NOT_VERIFIED"));
+        verify(refreshTokenService, never()).create(anyLong());
+    }
+
+    @Test
+    void unverifiedCoupleWithWrongPasswordGetsThePlain401() {
+        // The 403 must not reveal the verification status before the password is checked
+        unverifiedActiveUser();
+
+        assertThatThrownBy(() -> authService.login(new LoginRequest("couple@example.com", "WrongPassword1")))
+                .isInstanceOf(UnauthorizedException.class)
+                .hasMessage("Invalid email or password");
+        verify(userService, never()).getById(anyLong());
+    }
+
+    @Test
+    void disabledUnverifiedCoupleGetsAccountDisabledFirst() {
+        when(userService.findAccountByEmail("couple@example.com")).thenReturn(Optional.of(account(false)));
+        when(userService.getById(1L)).thenReturn(profile(false));
+
+        assertThatThrownBy(() -> authService.login(new LoginRequest("couple@example.com", "Password1")))
+                .isInstanceOf(ForbiddenException.class)
+                .hasMessage("Account is disabled")
+                .satisfies(ex -> assertThat(((ForbiddenException) ex).getCode()).isNull());
+    }
+
+    @Test
+    void verifiedCoupleLogsIn() {
         when(userService.findAccountByEmail("couple@example.com")).thenReturn(Optional.of(account(true)));
+        when(userService.getById(1L)).thenReturn(profile(true));
         when(refreshTokenService.create(1L)).thenReturn("raw-refresh-token");
 
         assertThat(authService.login(new LoginRequest("couple@example.com", "Password1")).refreshToken())
                 .isEqualTo("raw-refresh-token");
+    }
+
+    @Test
+    void adminIsNeverCheckedForEmailVerification() {
+        when(userService.findAccountByEmail("admin@example.com")).thenReturn(Optional.of(
+                new UserAccount(3L, "admin@example.com", passwordHash, Role.ADMIN, "Admin", true)));
+        when(refreshTokenService.create(3L)).thenReturn("raw-refresh-token");
+
+        assertThat(authService.login(new LoginRequest("admin@example.com", "Password1")).refreshToken())
+                .isEqualTo("raw-refresh-token");
+        verify(userService, never()).getById(anyLong());
+    }
+
+    @Test
+    void unverifiedCoupleLoginLogsOnlyTheUserId() {
+        unverifiedActiveUser();
+        Logger logger = (Logger) LoggerFactory.getLogger(AuthService.class);
+        ListAppender<ILoggingEvent> logs = new ListAppender<>();
+        logs.start();
+        logger.addAppender(logs);
+        try {
+            assertThatThrownBy(() -> authService.login(new LoginRequest("couple@example.com", "Password1")))
+                    .isInstanceOf(ForbiddenException.class);
+        } finally {
+            logger.detachAppender(logs);
+        }
+
+        assertThat(logs.list).extracting(ILoggingEvent::getFormattedMessage)
+                .containsExactly("Login refused for unverified couple user 1")
+                .noneMatch(line -> line.contains("couple@example.com") || line.contains("Nimal"));
+    }
+
+    @Test
+    void refreshForAnUnverifiedCoupleRevokesEverythingAndReturns403WithTheCode() {
+        when(refreshTokenService.consume("old-refresh-token")).thenReturn(1L);
+        when(userService.findAccountById(1L)).thenReturn(Optional.of(account(true)));
+        when(userService.getById(1L)).thenReturn(profile(false));
+
+        assertThatThrownBy(() -> authService.refresh("old-refresh-token"))
+                .isInstanceOf(ForbiddenException.class)
+                .hasMessage("Please verify your email before logging in.")
+                .satisfies(ex -> assertThat(((ForbiddenException) ex).getCode()).isEqualTo("EMAIL_NOT_VERIFIED"));
+        verify(refreshTokenService).revokeAllForUser(1L);
+        verify(refreshTokenService, never()).create(anyLong());
+    }
+
+    @Test
+    void refreshForAVerifiedCoupleRevokesNothing() {
+        when(refreshTokenService.consume("old-refresh-token")).thenReturn(1L);
+        when(userService.findAccountById(1L)).thenReturn(Optional.of(account(true)));
+        when(userService.getById(1L)).thenReturn(profile(true));
+        when(refreshTokenService.create(1L)).thenReturn("new-refresh-token");
+
+        assertThat(authService.refresh("old-refresh-token").refreshToken()).isEqualTo("new-refresh-token");
+        verify(refreshTokenService, never()).revokeAllForUser(anyLong());
     }
 
     @Test
