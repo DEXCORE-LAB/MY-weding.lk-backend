@@ -50,6 +50,7 @@ import com.startmywedding.common.security.SecurityConfig;
 import com.startmywedding.common.security.SecurityErrorHandler;
 import com.startmywedding.modules.auth.config.AuthConfig;
 import com.startmywedding.modules.auth.controller.AuthController;
+import com.startmywedding.modules.auth.ratelimit.AuthRateLimiter;
 import com.startmywedding.modules.auth.service.AuthService;
 import com.startmywedding.modules.auth.service.EmailVerificationService;
 import com.startmywedding.modules.auth.service.PasswordResetService;
@@ -106,6 +107,10 @@ class VendorApplicationFlowIntegrationTest {
 
     @MockitoBean
     private EmailService emailService;
+
+    // SMW-106: the auth endpoints are rate limited; these flows test the vendor steps, so allow everything
+    @MockitoBean
+    private AuthRateLimiter rateLimiter;
 
     @MockitoBean
     private ApplicationProofStorage storage;
