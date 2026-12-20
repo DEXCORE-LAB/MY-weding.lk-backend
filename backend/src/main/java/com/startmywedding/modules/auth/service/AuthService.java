@@ -1,6 +1,7 @@
 package com.startmywedding.modules.auth.service;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -22,11 +23,13 @@ import com.startmywedding.common.exception.UnauthorizedException;
 import com.startmywedding.common.security.JwtService;
 import com.startmywedding.common.security.Role;
 import com.startmywedding.modules.auth.config.AuthProperties;
+import com.startmywedding.modules.auth.dto.request.CoupleRegisterRequest;
 import com.startmywedding.modules.auth.dto.request.LoginRequest;
 import com.startmywedding.modules.auth.dto.request.RegisterRequest;
 import com.startmywedding.modules.auth.dto.response.AccessTokenResponse;
 import com.startmywedding.modules.auth.dto.response.LoginResponse;
 import com.startmywedding.modules.auth.dto.response.VerifyEmailResponse;
+import com.startmywedding.modules.auth.validation.SriLankanPhoneNumbers;
 import com.startmywedding.modules.user.dto.UserAccount;
 import com.startmywedding.modules.user.dto.response.UserResponse;
 import com.startmywedding.modules.user.entity.VendorAccountStatus;
@@ -82,22 +85,37 @@ public class AuthService {
     }
 
     /**
+     * Couple sign-up (SMW-94). No @Transactional: createCouple has committed the user before the
+     * verification code is made. Any existing email -> 409 from createCouple. Never logs anyone in.
+     */
+    public UserResponse registerCouple(CoupleRegisterRequest request) {
+        // The request validation already checked both; this is only a second line of defence
+        if (!Boolean.TRUE.equals(request.acceptedTerms())) {
+            throw new BadRequestException("The terms must be accepted");
+        }
+        String phone = SriLankanPhoneNumbers.normalise(request.phone())
+                .orElseThrow(() -> new BadRequestException("Invalid phone number"));
+
+        UserResponse user = userService.createCouple(request.email(), request.password(), request.brideName(),
+                request.groomName(), phone, Instant.now());
+        sendVerificationEmail(user.id(), user.email(), user.fullName());
+        return user;
+    }
+
+    /**
+     * Vendor sign-up only (couples use registerCouple, admins never register).
      * No @Transactional: createUser has committed the user before the verification code is made.
      * A vendor email that isn't approved or under review can register again (re-apply, SMW-90).
      * Never logs anyone in.
      */
     public UserResponse register(RegisterRequest request, Role role) {
-        // Admins are never created through registration.
-        if (role == Role.ADMIN) {
-            throw new IllegalArgumentException("Admins can't register");
+        if (role != Role.VENDOR) {
+            throw new IllegalArgumentException("Only vendors register here");
         }
-        if (role == Role.VENDOR) {
-            Optional<UserAccount> existing = userService.findAccountByEmail(request.email());
-            if (existing.isPresent()) {
-                return reapplyAsVendor(existing.get(), request);
-            }
+        Optional<UserAccount> existing = userService.findAccountByEmail(request.email());
+        if (existing.isPresent()) {
+            return reapplyAsVendor(existing.get(), request);
         }
-        // Couples: any existing email -> 409 from createUser
         UserResponse user = userService.createUser(request.email(), request.password(), request.fullName(),
                 request.phone(), role);
         sendVerificationEmail(user.id(), user.email(), user.fullName());
