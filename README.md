@@ -105,6 +105,7 @@ message text (messages may change). The key is left out when there is no code.
 | POST `/api/v1/auth/login`, `/refresh` | 403 | `VENDOR_REGISTRATION_INCOMPLETE` | vendor hasn't verified the email or submitted the application |
 | POST `/api/v1/auth/login`, `/refresh` | 403 | `VENDOR_PENDING_REVIEW` | vendor application under review |
 | POST `/api/v1/auth/login`, `/refresh` | 403 | `VENDOR_REJECTED` | vendor application rejected; register again to re-apply |
+| POST `/api/v1/auth/login`, `/refresh` | 403 | `EMAIL_NOT_VERIFIED` | a couple hasn't verified the email yet; fix: `/resend-verification` → `/verify-email`, then log in again |
 | POST `/api/v1/vendor-applications` | 401 | `APPLICATION_TOKEN_INVALID` | `X-Vendor-Application-Token` missing, wrong, expired or already used, or the account isn't waiting for an application |
 | POST `/api/v1/vendor-applications` | 409 | `VENDOR_APPLICATION_NOT_ALLOWED` | the vendor already has a profile that is pending, approved or suspended |
 | POST `/api/v1/admin/vendor-applications/{id}/approve`, `/reject` | 409 | `APPLICATION_ALREADY_REVIEWED` | already approved or rejected, or another admin was first; reload the application |
@@ -117,6 +118,57 @@ message text (messages may change). The key is left out when there is no code.
 
 Other errors (e.g. 409 "Email already registered", 403 "Account is disabled") have no `code`.
 Validation errors (400) have no `code` either: use `fieldErrors[].field`.
+
+Every 403 from `/login` and `/refresh` also clears the refresh cookie (`Set-Cookie: refresh_token=; Max-Age=0`),
+and a refused `/refresh` revokes all of that user's refresh tokens. `EMAIL_NOT_VERIFIED` comes only after
+the password was right: a wrong password is always the plain 401 "Invalid email or password".
+
+### Couple sign-up (POST `/api/v1/auth/register/couple`)
+
+Public, no login. Body (JSON):
+
+```json
+{
+  "email": "nimali.kasun@example.com",
+  "password": "Password1",
+  "brideName": "Nimali",
+  "groomName": "Kasun",
+  "phone": "077 123 4567",
+  "acceptedTerms": true
+}
+```
+
+- `email`: valid email, max 255. `password`: 8–72 characters, at most 72 UTF-8 bytes, at least one
+  letter and one number. There is no `fullName` and no `confirmPassword` (the frontend checks that one).
+- `brideName`, `groomName`: required, trimmed, 1–60 characters each.
+- `phone`: required, a Sri Lankan mobile number. Accepted: `+94 77 123 4567`, `+94771234567`,
+  `0771234567`, `771234567`, with spaces or hyphens (e.g. `077-123-4567`). Always stored and returned
+  as `+947XXXXXXXX`. Landlines are refused.
+- `acceptedTerms`: must be `true`. `false` or a missing key both give "must be accepted". The server
+  saves the time it was accepted.
+
+**201** returns the user (no login, no cookie) and emails a 6-digit verification code:
+
+```json
+{
+  "id": 42, "email": "nimali.kasun@example.com", "role": "COUPLE",
+  "fullName": "Nimali & Kasun", "phone": "+94771234567", "status": "ACTIVE",
+  "emailVerified": false, "createdAt": "2026-12-20T10:00:00Z", "vendorStatus": null,
+  "brideName": "Nimali", "groomName": "Kasun"
+}
+```
+
+**400** has one `fieldErrors` entry per problem, e.g. `{"field": "phone", "message": "must be a Sri Lankan
+mobile number, e.g. +94 77 123 4567"}`. The order is not fixed and one field can appear twice (e.g. a
+password that is too short and has no number), so the frontend must group the messages by `field`.
+
+**409** "Email already registered" (no `code`) for any email that already has an account.
+
+The couple can't log in until the email is verified (403 `EMAIL_NOT_VERIFIED`, see the table above).
+
+Dev note: couple accounts made before this change that never verified their email now get
+`EMAIL_NOT_VERIFIED` on login. Use `/resend-verification` with their email, read the code in Mailpit and
+send it to `/verify-email`. The seeded demo couple is already verified.
 
 ### Vendor application (POST `/api/v1/vendor-applications`)
 
