@@ -15,5 +15,7 @@ public record ForumPostSummaryResponse(
         ForumAuthorRole authorRole,
         int replyCount,
         int voteScore,
-        Instant createdAt) {
+        Instant createdAt,
+        // The caller's vote (1 or -1); null when logged out or not voted
+        Integer myVote) {
 }
