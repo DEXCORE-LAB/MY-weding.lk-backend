@@ -38,6 +38,8 @@ import com.startmywedding.modules.forum.document.ForumPost;
 import com.startmywedding.modules.forum.repository.ForumCommentRepository;
 import com.startmywedding.modules.forum.repository.ForumPostRepository;
 import com.startmywedding.modules.forum.service.ForumQueryService;
+import com.startmywedding.modules.forum.service.ForumWriteService;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 // Real HTTP -> real security rules -> controller -> service -> throwaway Mongo. No MySQL, never a token
 @WebMvcTest(ForumController.class)
@@ -56,6 +58,10 @@ class ForumApiIntegrationTest {
     @Container
     @ServiceConnection
     static MongoDBContainer mongo = new MongoDBContainer("mongo:8.0");
+
+    // Writes are covered by ForumWriteApiIntegrationTest
+    @MockitoBean
+    private ForumWriteService forumWriteService;
 
     @Autowired
     private MockMvc mockMvc;
@@ -93,8 +99,9 @@ class ForumApiIntegrationTest {
                 .andExpect(jsonPath("$.totalPages").value(2))
                 .andExpect(jsonPath("$.last").value(false))
                 .andExpect(jsonPath("$.content.length()").value(10))
-                // Exactly the 9 contract fields
-                .andExpect(jsonPath("$.content[0].length()").value(9))
+                // Exactly the 10 contract fields (myVote is null when logged out)
+                .andExpect(jsonPath("$.content[0].length()").value(10))
+                .andExpect(jsonPath("$.content[0]", hasKey("myVote")))
                 .andExpect(jsonPath("$.content[0].id").value(newest.getId()))
                 .andExpect(jsonPath("$.content[0].title").value("Poruwa timing"))
                 .andExpect(jsonPath("$.content[0].excerpt").value("Body of Poruwa timing"))
@@ -191,7 +198,7 @@ class ForumApiIntegrationTest {
 
         mockMvc.perform(get(POSTS + "/" + post.getId()))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(9))
+                .andExpect(jsonPath("$.length()").value(10))
                 .andExpect(jsonPath("$.id").value(post.getId()))
                 .andExpect(jsonPath("$.body").value("Body of Detail"))
                 .andExpect(jsonPath("$", not(hasKey("excerpt"))))

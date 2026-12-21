@@ -16,6 +16,10 @@ public final class ForumMapper {
     }
 
     public static ForumPostSummaryResponse toSummary(ForumPost post) {
+        return toSummary(post, null);
+    }
+
+    public static ForumPostSummaryResponse toSummary(ForumPost post, Integer myVote) {
         return new ForumPostSummaryResponse(
                 post.getId(),
                 post.getTitle(),
@@ -25,10 +29,15 @@ public final class ForumMapper {
                 post.getAuthorRole(),
                 post.getReplyCount(),
                 post.getVoteScore(),
-                post.getCreatedAt());
+                post.getCreatedAt(),
+                myVote);
     }
 
     public static ForumPostDetailResponse toDetail(ForumPost post) {
+        return toDetail(post, null);
+    }
+
+    public static ForumPostDetailResponse toDetail(ForumPost post, Integer myVote) {
         return new ForumPostDetailResponse(
                 post.getId(),
                 post.getTitle(),
@@ -38,7 +47,8 @@ public final class ForumMapper {
                 post.getAuthorRole(),
                 post.getReplyCount(),
                 post.getVoteScore(),
-                post.getCreatedAt());
+                post.getCreatedAt(),
+                myVote);
     }
 
     public static ForumCommentResponse toComment(ForumComment comment) {

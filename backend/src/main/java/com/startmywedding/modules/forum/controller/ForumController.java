@@ -1,35 +1,53 @@
 package com.startmywedding.modules.forum.controller;
 
+import org.springframework.http.HttpStatus;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.startmywedding.common.config.OpenApiConfig;
 import com.startmywedding.common.response.PageResponse;
+import com.startmywedding.common.security.AuthenticatedUser;
 import com.startmywedding.modules.forum.document.ForumCategory;
+import com.startmywedding.modules.forum.dto.request.CreateForumCommentRequest;
+import com.startmywedding.modules.forum.dto.request.CreateForumPostRequest;
+import com.startmywedding.modules.forum.dto.request.ForumVoteRequest;
 import com.startmywedding.modules.forum.dto.response.ForumCommentResponse;
 import com.startmywedding.modules.forum.dto.response.ForumPostDetailResponse;
 import com.startmywedding.modules.forum.dto.response.ForumPostSummaryResponse;
+import com.startmywedding.modules.forum.dto.response.ForumVoteResponse;
 import com.startmywedding.modules.forum.service.ForumQueryService;
+import com.startmywedding.modules.forum.service.ForumWriteService;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Size;
 
-// Public and read only (GET /api/v1/forum/** is in PublicEndpoints)
-@Tag(name = "Forum", description = "Public forum posts and comments (read only)")
+// GETs are public (GET /api/v1/forum/** is in PublicEndpoints); writes need a login
+@Tag(name = "Forum", description = "Forum posts, comments and votes")
 @RestController
 @RequestMapping("/api/v1/forum/posts")
 public class ForumController {
 
     private final ForumQueryService forumQueryService;
+    private final ForumWriteService forumWriteService;
 
-    public ForumController(ForumQueryService forumQueryService) {
+    public ForumController(ForumQueryService forumQueryService, ForumWriteService forumWriteService) {
         this.forumQueryService = forumQueryService;
+        this.forumWriteService = forumWriteService;
     }
 
     // Spring checks the @Min/@Max/@Size params itself; failures become 400 with fieldErrors
@@ -44,14 +62,57 @@ public class ForumController {
             @Parameter(description = "Zero-based page number")
             @RequestParam(name = "page", defaultValue = "0") @Min(0) int page,
             @Parameter(description = "Page size, 1 to 50")
-            @RequestParam(name = "size", defaultValue = "10") @Min(1) @Max(50) int size) {
-        return forumQueryService.listPosts(category, q, page, size);
+            @RequestParam(name = "size", defaultValue = "10") @Min(1) @Max(50) int size,
+            @AuthenticationPrincipal AuthenticatedUser user) {
+        return forumQueryService.listPosts(category, q, page, size, viewerId(user));
     }
 
     @Operation(summary = "One forum post with its full text")
     @GetMapping("/{id}")
-    public ForumPostDetailResponse getPost(@PathVariable("id") String id) {
-        return forumQueryService.getPost(id);
+    public ForumPostDetailResponse getPost(@PathVariable("id") String id,
+            @AuthenticationPrincipal AuthenticatedUser user) {
+        return forumQueryService.getPost(id, viewerId(user));
+    }
+
+    @Operation(summary = "Start a discussion (couples and vendors)")
+    @SecurityRequirement(name = OpenApiConfig.BEARER_AUTH)
+    @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
+    public ForumPostDetailResponse createPost(@AuthenticationPrincipal AuthenticatedUser user,
+            @Valid @RequestBody CreateForumPostRequest request) {
+        return forumWriteService.createPost(user, request);
+    }
+
+    @Operation(summary = "Reply to a post (couples and vendors)")
+    @SecurityRequirement(name = OpenApiConfig.BEARER_AUTH)
+    @PostMapping("/{id}/comments")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ForumCommentResponse addComment(@PathVariable("id") String id,
+            @AuthenticationPrincipal AuthenticatedUser user,
+            @Valid @RequestBody CreateForumCommentRequest request) {
+        return forumWriteService.addComment(user, id, request);
+    }
+
+    @Operation(summary = "Vote on a post: 1 or -1, replaces your earlier vote")
+    @SecurityRequirement(name = OpenApiConfig.BEARER_AUTH)
+    @PutMapping("/{id}/vote")
+    public ForumVoteResponse vote(@PathVariable("id") String id,
+            @AuthenticationPrincipal AuthenticatedUser user,
+            @Valid @RequestBody ForumVoteRequest request) {
+        return forumWriteService.vote(user, id, request.value());
+    }
+
+    @Operation(summary = "Remove your vote from a post")
+    @SecurityRequirement(name = OpenApiConfig.BEARER_AUTH)
+    @DeleteMapping("/{id}/vote")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void removeVote(@PathVariable("id") String id, @AuthenticationPrincipal AuthenticatedUser user) {
+        forumWriteService.removeVote(user, id);
+    }
+
+    // Logged out -> no myVote
+    private static Long viewerId(AuthenticatedUser user) {
+        return user == null ? null : user.id();
     }
 
     @Operation(summary = "A post's comments, oldest first")
