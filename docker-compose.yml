@@ -1,3 +1,5 @@
+name: start-my-wedding-backend
+
 services:
   mongodb:
     image: mongo:8.0
