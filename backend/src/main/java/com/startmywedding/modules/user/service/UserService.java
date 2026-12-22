@@ -15,6 +15,7 @@ import com.startmywedding.common.exception.BadRequestException;
 import com.startmywedding.common.exception.DuplicateResourceException;
 import com.startmywedding.common.exception.ResourceNotFoundException;
 import com.startmywedding.common.security.Role;
+import com.startmywedding.modules.user.dto.CoupleNames;
 import com.startmywedding.modules.user.dto.UserAccount;
 import com.startmywedding.modules.user.dto.response.UserResponse;
 import com.startmywedding.modules.user.entity.User;
@@ -170,6 +171,13 @@ public class UserService {
     @Transactional(readOnly = true)
     public Optional<UserAccount> findAccountById(Long id) {
         return userRepository.findById(id).map(UserService::toAccount);
+    }
+
+    // For the public RSVP page (SMW-125): the two names and nothing else about the user
+    @Transactional(readOnly = true)
+    public Optional<CoupleNames> findCoupleNames(Long userId) {
+        return userRepository.findById(userId)
+                .map(user -> new CoupleNames(user.getBrideName(), user.getGroomName()));
     }
 
     @Transactional(readOnly = true)
