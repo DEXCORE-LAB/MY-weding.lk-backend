@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -37,12 +38,18 @@ import com.startmywedding.modules.invitation.dto.request.RsvpRequest;
 import com.startmywedding.modules.invitation.dto.response.RsvpResponse;
 import com.startmywedding.modules.invitation.entity.Invitation;
 import com.startmywedding.modules.invitation.repository.InvitationRepository;
+import com.startmywedding.modules.task.dto.response.WeddingDetailsResponse;
+import com.startmywedding.modules.task.service.WeddingDetailsService;
+import com.startmywedding.modules.user.dto.CoupleNames;
+import com.startmywedding.modules.user.service.UserService;
+import com.startmywedding.modules.vendor.entity.District;
 
 @ExtendWith({ MockitoExtension.class, OutputCaptureExtension.class })
 class RsvpServiceTest {
 
     private static final String TOKEN = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_abcde";
     private static final long HOUSEHOLD_ID = 5L;
+    private static final long COUPLE_ID = 7L;
     // 19 Dec 23:30 in Colombo, so "today" there is 19 Dec
     private static final Instant NOW = Instant.parse("2026-12-19T18:00:00Z");
 
@@ -52,11 +59,18 @@ class RsvpServiceTest {
     @Mock
     private GuestDirectory guestDirectory;
 
+    @Mock
+    private UserService userService;
+
+    @Mock
+    private WeddingDetailsService weddingDetailsService;
+
     private RsvpService service;
 
     @BeforeEach
     void setUp() {
-        service = new RsvpService(invitationRepository, guestDirectory, Clock.fixed(NOW, ZoneOffset.UTC));
+        service = new RsvpService(invitationRepository, guestDirectory, userService, weddingDetailsService,
+                Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     // ---- Token ----
@@ -66,7 +80,7 @@ class RsvpServiceTest {
     void badlyShapedTokenIs404WithoutADatabaseLookup(String token) {
         assertThatThrownBy(() -> service.view(token))
                 .isInstanceOf(ResourceNotFoundException.class).hasMessage("RSVP link not found");
-        verifyNoInteractions(invitationRepository, guestDirectory);
+        verifyNoInteractions(invitationRepository, guestDirectory, userService, weddingDetailsService);
     }
 
     @Test
@@ -77,7 +91,7 @@ class RsvpServiceTest {
                 .isInstanceOf(ResourceNotFoundException.class).hasMessage("RSVP link not found");
         assertThatThrownBy(() -> service.answer(TOKEN, request(answer(1L, RsvpAnswerStatus.ACCEPTED))))
                 .isInstanceOf(ResourceNotFoundException.class).hasMessage("RSVP link not found");
-        verifyNoInteractions(guestDirectory);
+        verifyNoInteractions(guestDirectory, userService, weddingDetailsService);
     }
 
     // ---- View ----
@@ -94,6 +108,39 @@ class RsvpServiceTest {
                 new RsvpResponse.Guest(1L, "Kamala", RsvpStatus.PENDING),
                 new RsvpResponse.Guest(2L, "Nimal", RsvpStatus.ACCEPTED));
         assertThat(response.open()).isTrue();
+    }
+
+    @Test
+    void viewShowsTheCouplesNamesDateVenueAndLastReply() {
+        Invitation invitation = givenInvitation(null);
+        Instant replied = Instant.parse("2026-12-10T08:00:00Z");
+        invitation.setLastRespondedAt(replied);
+        givenGuests(guest(1L, "Kamala", RsvpStatus.ACCEPTED));
+        when(userService.findCoupleNames(COUPLE_ID)).thenReturn(Optional.of(new CoupleNames("Nimali", "Kasun")));
+        when(weddingDetailsService.get(COUPLE_ID)).thenReturn(
+                new WeddingDetailsResponse(LocalDate.of(2027, 3, 14), "Cinnamon Grand", District.COLOMBO));
+
+        RsvpResponse response = service.view(TOKEN);
+
+        assertThat(response.brideName()).isEqualTo("Nimali");
+        assertThat(response.groomName()).isEqualTo("Kasun");
+        assertThat(response.weddingDate()).isEqualTo(LocalDate.of(2027, 3, 14));
+        assertThat(response.venueName()).isEqualTo("Cinnamon Grand");
+        assertThat(response.lastRespondedAt()).isEqualTo(replied);
+    }
+
+    @Test
+    void nothingStoredYetGivesNulls() {
+        givenInvitation(null);
+        givenGuests(guest(1L, "Kamala", RsvpStatus.PENDING));
+
+        RsvpResponse response = service.view(TOKEN);
+
+        assertThat(response.brideName()).isNull();
+        assertThat(response.groomName()).isNull();
+        assertThat(response.weddingDate()).isNull();
+        assertThat(response.venueName()).isNull();
+        assertThat(response.lastRespondedAt()).isNull();
     }
 
     @Test
@@ -154,11 +201,12 @@ class RsvpServiceTest {
         Invitation invitation = givenInvitation(null);
         givenGuests(guest(1L, "Kamala", RsvpStatus.PENDING), guest(2L, "Nimal", RsvpStatus.PENDING));
 
-        service.answer(TOKEN, new RsvpRequest(List.of(answer(1L, RsvpAnswerStatus.ACCEPTED),
+        RsvpResponse response = service.answer(TOKEN, new RsvpRequest(List.of(answer(1L, RsvpAnswerStatus.ACCEPTED),
                 answer(2L, RsvpAnswerStatus.MAYBE)), "  See you there!  "));
 
         verify(guestDirectory).saveGuestAnswers(HOUSEHOLD_ID, Map.of(1L, RsvpStatus.ACCEPTED, 2L, RsvpStatus.MAYBE));
         verify(invitationRepository).save(invitation);
+        assertThat(response.lastRespondedAt()).isEqualTo(NOW);
         assertThat(invitation.getFirstRespondedAt()).isEqualTo(NOW);
         assertThat(invitation.getLastRespondedAt()).isEqualTo(NOW);
         assertThat(invitation.getRsvpMessage()).isEqualTo("See you there!");
@@ -201,7 +249,10 @@ class RsvpServiceTest {
 
     private void givenGuests(RsvpHousehold.Guest... guests) {
         when(guestDirectory.findRsvpHousehold(HOUSEHOLD_ID))
-                .thenReturn(Optional.of(new RsvpHousehold("Perera family", List.of(guests))));
+                .thenReturn(Optional.of(new RsvpHousehold(COUPLE_ID, "Perera family", List.of(guests))));
+        // Default: nothing stored. Lenient, because refused answers never get this far
+        lenient().when(userService.findCoupleNames(COUPLE_ID)).thenReturn(Optional.of(new CoupleNames(null, null)));
+        lenient().when(weddingDetailsService.get(COUPLE_ID)).thenReturn(new WeddingDetailsResponse(null, null, null));
     }
 
     private static RsvpHousehold.Guest guest(Long id, String name, RsvpStatus status) {

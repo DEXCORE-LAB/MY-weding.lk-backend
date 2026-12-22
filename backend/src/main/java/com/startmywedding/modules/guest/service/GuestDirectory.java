@@ -46,6 +46,7 @@ public class GuestDirectory {
     // For the public RSVP page. Guests sorted by name.
     public Optional<RsvpHousehold> findRsvpHousehold(Long householdId) {
         return householdRepository.findById(householdId).map(household -> new RsvpHousehold(
+                household.getCoupleUserId(),
                 household.getName(),
                 guestRepository.findByHouseholdIdOrderByFullNameAsc(householdId).stream()
                         .map(g -> new RsvpHousehold.Guest(g.getId(), g.getFullName(), g.getRsvpStatus()))

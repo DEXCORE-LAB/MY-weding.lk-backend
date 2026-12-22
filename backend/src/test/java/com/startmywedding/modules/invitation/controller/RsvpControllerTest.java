@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.stream.Stream;
@@ -53,7 +54,8 @@ class RsvpControllerTest {
             "{\"answers\":[{\"guestId\":1,\"rsvpStatus\":\"ACCEPTED\"}],\"message\":\"See you there!\"}";
     private static final RsvpResponse RESPONSE = new RsvpResponse("Perera family",
             List.of(new RsvpResponse.Guest(1L, "Nimal Perera", RsvpStatus.ACCEPTED)), "See you there!",
-            LocalDate.of(2027, 2, 1), true);
+            LocalDate.of(2027, 2, 1), true, "Nimali", "Kasun", LocalDate.of(2027, 3, 14), "Cinnamon Grand",
+            Instant.parse("2026-12-22T09:30:00Z"));
 
     @Autowired
     private MockMvc mockMvc;
@@ -79,7 +81,12 @@ class RsvpControllerTest {
                 .andExpect(jsonPath("$.guests[0].phone").doesNotExist())
                 .andExpect(jsonPath("$.guests[0].tableLabel").doesNotExist())
                 .andExpect(jsonPath("$.deadline").value("2027-02-01"))
-                .andExpect(jsonPath("$.open").value(true));
+                .andExpect(jsonPath("$.open").value(true))
+                .andExpect(jsonPath("$.brideName").value("Nimali"))
+                .andExpect(jsonPath("$.groomName").value("Kasun"))
+                .andExpect(jsonPath("$.weddingDate").value("2027-03-14"))
+                .andExpect(jsonPath("$.venueName").value("Cinnamon Grand"))
+                .andExpect(jsonPath("$.lastRespondedAt").value("2026-12-22T09:30:00Z"));
     }
 
     @Test

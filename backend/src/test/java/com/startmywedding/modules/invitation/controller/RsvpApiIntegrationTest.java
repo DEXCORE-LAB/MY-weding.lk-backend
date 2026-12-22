@@ -2,8 +2,13 @@ package com.startmywedding.modules.invitation.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.containsInAnyOrder;
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -34,12 +39,15 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.mysql.MySQLContainer;
 
+import com.jayway.jsonpath.JsonPath;
 import com.startmywedding.common.config.JpaConfig;
 import com.startmywedding.common.security.JwtService;
 import com.startmywedding.common.security.SecurityConfig;
 import com.startmywedding.common.security.SecurityErrorHandler;
 import com.startmywedding.modules.guest.service.GuestDirectory;
 import com.startmywedding.modules.invitation.service.RsvpService;
+import com.startmywedding.modules.task.service.WeddingDetailsService;
+import com.startmywedding.modules.user.service.UserService;
 
 /**
  * SMW-113 step 5 on a real MySQL with the real security and services. No JWT anywhere.
@@ -48,7 +56,7 @@ import com.startmywedding.modules.invitation.service.RsvpService;
 @WebMvcTest(RsvpController.class)
 @AutoConfigureDataJpa
 @Import({ SecurityConfig.class, JwtService.class, SecurityErrorHandler.class, JpaConfig.class,
-        RsvpService.class, GuestDirectory.class })
+        RsvpService.class, GuestDirectory.class, UserService.class, WeddingDetailsService.class })
 @TestPropertySource(properties = "jwt.secret=" + InvitationControllerTest.TEST_SECRET)
 @Testcontainers(disabledWithoutDocker = true)
 class RsvpApiIntegrationTest {
@@ -99,6 +107,52 @@ class RsvpApiIntegrationTest {
                 .andExpect(jsonPath("$.guests[1].email").doesNotExist())
                 .andExpect(jsonPath("$.guests[0].tableLabel").doesNotExist())
                 .andExpect(jsonPath("$.open").value(true));
+    }
+
+    @Test
+    void getShowsTheCoupleAndWeddingButNothingPrivate() throws Exception {
+        jdbc.update("UPDATE users SET bride_name = 'Nimali', groom_name = 'Kasun', phone = '+94770000001' WHERE id = ?",
+                couple);
+        insertWedding(couple, "2027-03-14", "Cinnamon Grand");
+        // Another couple's details must never show up here
+        insertWedding(insertCouple(), "2028-01-01", "Other Hall");
+        String email = jdbc.queryForObject("SELECT email FROM users WHERE id = ?", String.class, couple);
+
+        mockMvc.perform(get("/api/v1/rsvp/" + TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.brideName").value("Nimali"))
+                .andExpect(jsonPath("$.groomName").value("Kasun"))
+                .andExpect(jsonPath("$.weddingDate").value("2027-03-14"))
+                .andExpect(jsonPath("$.venueName").value("Cinnamon Grand"))
+                // Exactly these fields: a new one has to be added here on purpose
+                .andExpect(jsonPath("$.keys()", containsInAnyOrder("householdName", "guests", "message", "deadline",
+                        "open", "brideName", "groomName", "weddingDate", "venueName", "lastRespondedAt")))
+                .andExpect(content().string(not(containsString(email))))
+                .andExpect(content().string(not(containsString("+94770000001"))));
+    }
+
+    @Test
+    void coupleWithoutNamesOrWeddingDetailsStillLoadsWithNulls() throws Exception {
+        mockMvc.perform(get("/api/v1/rsvp/" + TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.householdName").value("Perera family"))
+                .andExpect(jsonPath("$.brideName").value(nullValue()))
+                .andExpect(jsonPath("$.groomName").value(nullValue()))
+                .andExpect(jsonPath("$.weddingDate").value(nullValue()))
+                .andExpect(jsonPath("$.venueName").value(nullValue()))
+                .andExpect(jsonPath("$.lastRespondedAt").value(nullValue()));
+    }
+
+    @Test
+    void putReturnsTheNewReplyTimeAndGetShowsTheSameOne() throws Exception {
+        String saved = answer(TOKEN, kamala, "ACCEPTED", nimal, "MAYBE", null)
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String repliedAt = JsonPath.read(saved, "$.lastRespondedAt");
+
+        assertThat(repliedAt).isNotNull();
+        mockMvc.perform(get("/api/v1/rsvp/" + TOKEN))
+                .andExpect(jsonPath("$.lastRespondedAt").value(repliedAt));
     }
 
     @Test
@@ -214,6 +268,13 @@ class RsvpApiIntegrationTest {
                 INSERT INTO invitation (household_id, token, created_at, updated_at)
                 VALUES (?, ?, now(6), now(6))
                 """, householdId, token);
+    }
+
+    private void insertWedding(Long coupleId, String date, String venue) {
+        jdbc.update("""
+                INSERT INTO wedding_details (couple_user_id, wedding_date, venue_name, created_at, updated_at)
+                VALUES (?, ?, ?, now(6), now(6))
+                """, coupleId, date, venue);
     }
 
     private Long insertCouple() {

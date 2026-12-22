@@ -79,12 +79,13 @@ class GuestDirectoryTest {
         Household household = new Household();
         household.setId(HOUSEHOLD_ID);
         household.setName("Perera family");
+        household.setCoupleUserId(7L);
         Guest nimal = guest(1L, "Nimal", RsvpStatus.MAYBE, null);
         nimal.setPhone("+94771234567");
         when(householdRepository.findById(HOUSEHOLD_ID)).thenReturn(Optional.of(household));
         when(guestRepository.findByHouseholdIdOrderByFullNameAsc(HOUSEHOLD_ID)).thenReturn(List.of(nimal));
 
-        assertThat(directory.findRsvpHousehold(HOUSEHOLD_ID)).contains(new RsvpHousehold("Perera family",
+        assertThat(directory.findRsvpHousehold(HOUSEHOLD_ID)).contains(new RsvpHousehold(7L, "Perera family",
                 List.of(new RsvpHousehold.Guest(1L, "Nimal", RsvpStatus.MAYBE))));
     }
 
