@@ -37,7 +37,8 @@ public class RsvpController {
     }
 
     @Operation(summary = "The invitation's guests and their current answers",
-            description = "open is false after the deadline: show the answers read-only.")
+            description = "open is false after the deadline: show the answers read-only. "
+                    + "Names, wedding date, venue and lastRespondedAt can be null.")
     @ApiResponse(responseCode = "200", description = "The household's guests")
     @GetMapping
     public RsvpResponse view(@Parameter(description = "The token from the RSVP link") @PathVariable("token") String token) {

@@ -197,7 +197,7 @@ unknown id. The RSVP endpoints are public: `/api/v1/rsvp/**` is in `PublicEndpoi
 | POST `/api/v1/couple/households/{id}/rsvp-link` | 200 `{url, deadline}`; first call creates the invitation, later calls replace the token | 404 |
 | GET `/api/v1/couple/households/{id}/rsvp-link` | 200 `{url, deadline}` | 404 (household, or no link yet) |
 | PUT `/api/v1/couple/households/{id}/rsvp-deadline` | 200 `{url, deadline}`; `null` removes it | 400, 404 (household, or no link yet) |
-| GET `/api/v1/rsvp/{token}` | 200 `{householdName, guests[{id, fullName, rsvpStatus}], message, deadline, open}` | 404 |
+| GET `/api/v1/rsvp/{token}` | 200 `{householdName, guests[{id, fullName, rsvpStatus}], message, deadline, open, brideName, groomName, weddingDate, venueName, lastRespondedAt}` | 404 |
 | PUT `/api/v1/rsvp/{token}` | 200, same shape as GET | 400, 404 |
 
 ### Rules
@@ -212,7 +212,10 @@ unknown id. The RSVP endpoints are public: `/api/v1/rsvp/**` is in `PublicEndpoi
 - `peopleComing` equals `accepted` while there are no plus-ones.
 - The link is `${app.frontend-url}/rsvp/<token>`. The token is created as in section 3. A new link
   keeps the deadline and the status (DRAFT); the old link returns 404 at once.
-- The RSVP page shows no phones, emails, tables, wedding date or venue. `open` is false after the
+- The RSVP page shows the couple's names, wedding date and venue (SMW-125), read through `UserService` and
+  `WeddingDetailsService` for the household's couple. These and `lastRespondedAt` (the household's latest
+  reply, UTC) can be null. Never the couple's email, phone or user id, and no guest phones, emails or
+  tables. Guests are sorted by name, then id. `open` is false after the
   deadline (end of that day, Asia/Colombo); the page then shows the answers read-only.
 - PUT `/rsvp/{token}` needs exactly one answer per guest of the household (ACCEPTED, DECLINED or
   MAYBE; PENDING is refused as a malformed body). It sets `first_responded_at` once,
@@ -237,7 +240,7 @@ Validation errors are 400 with `fieldErrors`.
 
 ### Known limits
 
-- No wedding date or venue is stored yet; nothing here depends on them.
+- Couples who signed up before SMW-94 have no bride and groom names, so both are null.
 - No invitation emails: the couple copies the link, and `status` stays DRAFT.
 - No rate limiting on `/api/v1/rsvp/**` yet (SMW-106).
 - `tableLabel` is free text; table and chair counts from the reception hall vendor come later.
