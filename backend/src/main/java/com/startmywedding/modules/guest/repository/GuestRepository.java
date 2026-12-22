@@ -34,7 +34,13 @@ public interface GuestRepository extends JpaRepository<Guest, Long> {
     List<Guest> findByCoupleUserIdAndRsvpStatus(@Param("coupleUserId") Long coupleUserId,
             @Param("status") RsvpStatus status);
 
-    List<Guest> findByHouseholdIdOrderByFullNameAsc(Long householdId);
+    // Then by id, so guests with the same name always keep the same order.
+    @Query("""
+            select g from Guest g
+            where g.household.id = :householdId
+            order by g.fullName, g.id
+            """)
+    List<Guest> findByHouseholdIdOrderByFullNameAsc(@Param("householdId") Long householdId);
 
     long countByHouseholdId(Long householdId);
 

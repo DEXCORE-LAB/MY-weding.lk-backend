@@ -84,6 +84,22 @@ class GuestRepositoryTest {
     }
 
     @Test
+    void guestsWithTheSameNameKeepTheirOrderAfterAnAnswer() {
+        Household household = householdRepository.saveAndFlush(newHousehold(insertUser(), "Perera family"));
+        Guest first = guestRepository.saveAndFlush(newGuest(household, "Nimal Perera", RsvpStatus.PENDING));
+        Guest second = guestRepository.saveAndFlush(newGuest(household, "Nimal Perera", RsvpStatus.PENDING));
+        Guest amali = guestRepository.saveAndFlush(newGuest(household, "Amali Perera", RsvpStatus.PENDING));
+
+        first.setRsvpStatus(RsvpStatus.ACCEPTED);
+        guestRepository.saveAndFlush(first);
+        entityManager.clear();
+
+        assertThat(guestRepository.findByHouseholdIdOrderByFullNameAsc(household.getId()))
+                .extracting(Guest::getId)
+                .containsExactly(amali.getId(), first.getId(), second.getId());
+    }
+
+    @Test
     void newGuestStartsPending() {
         Household household = householdRepository.saveAndFlush(newHousehold(insertUser(), "Silva family"));
         Guest guest = new Guest();
