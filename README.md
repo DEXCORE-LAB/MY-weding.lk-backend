@@ -297,19 +297,55 @@ Both return only `APPROVED` vendors. Trust details are never made up:
   "no data" and hide that part.
 - There is no orders field yet (bookings aren't built). Hide "successful orders".
 
-### My vendor profile (GET `/api/v1/vendor/me`, SMW-110)
+### My vendor profile (GET / PUT `/api/v1/vendor/me`, SMW-110 + SMW-121)
 
-The logged-in vendor's own business and category, e.g. to build the package form. Works when the vendor
-has no packages yet.
+The logged-in vendor's own business profile: for the package form (SMW-110) and the business profile
+page (SMW-121). Works when the vendor has no packages yet.
 
 ```json
 {
   "id": 4,
   "businessName": "Demo Moonlight Studio",
   "district": "COLOMBO",
-  "category": { "id": 2, "code": "PHOTOGRAPHER", "name": "Photographer" }
+  "category": { "id": 2, "code": "PHOTOGRAPHER", "name": "Photographer" },
+  "description": "Candid wedding photos",
+  "phone": "+94770000004",
+  "email": "demo.vendor04@example.com",
+  "address": "No. 4, Demo Road, Colombo 03",
+  "websiteUrl": null,
+  "facebookUrl": null,
+  "instagramUrl": null,
+  "verifiedDocument": false
 }
 ```
+
+- Empty fields come back as `null`. `email` is the login email. `verifiedDocument` follows the public
+  Verified badge rule (approved + PDF proof).
+- `PUT` replaces all 7 editable fields, so always send all of them; a blank or missing optional field is
+  cleared. Returns 200 with the same body as `GET`.
+
+```json
+{
+  "description": "Candid wedding photos",
+  "phone": "+94771234567",
+  "district": "KANDY",
+  "address": "12 Lake Road, Kandy",
+  "websiteUrl": "https://studio.example.com",
+  "facebookUrl": "",
+  "instagramUrl": ""
+}
+```
+
+- Rules (shared with the vendor application, `VendorFieldRules`): `phone` required, 9 to 15 digits with
+  an optional leading `+` (no spaces); `district` required, a district code; `description` max 2000;
+  `address` max 255; links optional, max 255, must start with `https://`.
+- 400 `Validation failed` with `fieldErrors` for a bad field. An unknown district code fails reading the
+  JSON (400 "Malformed request body"), like a bad package visibility.
+- Business name, category, email, the badge and the status can't be changed here; if sent, they are
+  ignored. A business name change needs admin review and is in the backlog.
+- The map pin (latitude/longitude) isn't editable yet, so it stays where it was when the address changes.
+- Demo vendors get test phones `+947700000NN` (NN = vendor number). An old dev database without them gets
+  them on the next start (only empty phones are filled).
 
 - Approved `VENDOR` only: 401 without a valid token, 403 (no `code`) for another role, 403
   `VENDOR_NOT_APPROVED` when the vendor profile (`vendor.status`) isn't `APPROVED` or doesn't exist.

@@ -79,6 +79,11 @@ public class DevVendorSeeder implements ApplicationRunner {
         return String.format("demo.vendor%02d@example.com", number);
     }
 
+    // Fictional test phone that passes VendorFieldRules, so the profile page can save (SMW-121)
+    static String demoPhone(int number) {
+        return String.format("+9477000%04d", number);
+    }
+
     // One transaction: if anything fails, no half-created demo data is left behind.
     @Override
     @Transactional
@@ -93,6 +98,7 @@ public class DevVendorSeeder implements ApplicationRunner {
         }
         if (userService.existsByEmail(vendorEmail(1))) {
             markDemoAccountsVerified();
+            addMissingDemoPhones();
             log.info("Demo vendors already exist, skipped");
             return;
         }
@@ -142,6 +148,17 @@ public class DevVendorSeeder implements ApplicationRunner {
                 .ifPresent(account -> userService.markEmailVerified(account.id())));
     }
 
+    // Demo vendors seeded before SMW-121 have no phone; fills only empty ones, a phone set by hand stays
+    private void addMissingDemoPhones() {
+        for (int i = 1; i <= APPROVED.size() + PENDING.size(); i++) {
+            int number = i;
+            userService.findAccountByEmail(vendorEmail(number))
+                    .flatMap(account -> vendorRepository.findByUserId(account.id()))
+                    .filter(vendor -> vendor.getPhone() == null)
+                    .ifPresent(vendor -> vendor.setPhone(demoPhone(number)));
+        }
+    }
+
     private Vendor createVendor(int number, DemoVendor demo, VendorStatus status,
             Map<String, VendorCategory> categories) {
         String email = vendorEmail(number);
@@ -168,6 +185,7 @@ public class DevVendorSeeder implements ApplicationRunner {
         vendor.setLatitude(demo.latitude() == null ? null : new BigDecimal(demo.latitude()));
         vendor.setLongitude(demo.longitude() == null ? null : new BigDecimal(demo.longitude()));
         vendor.setEmail(email);
+        vendor.setPhone(demoPhone(number));
         vendor.setStatus(status);
         vendorRepository.save(vendor);
 
