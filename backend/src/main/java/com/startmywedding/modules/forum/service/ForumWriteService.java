@@ -25,16 +25,20 @@ import com.startmywedding.modules.forum.document.ForumPost;
 import com.startmywedding.modules.forum.document.ForumVote;
 import com.startmywedding.modules.forum.dto.request.CreateForumCommentRequest;
 import com.startmywedding.modules.forum.dto.request.CreateForumPostRequest;
+import com.startmywedding.modules.forum.dto.request.UpdateForumCommentRequest;
+import com.startmywedding.modules.forum.dto.request.UpdateForumPostRequest;
 import com.startmywedding.modules.forum.dto.response.ForumCommentResponse;
 import com.startmywedding.modules.forum.dto.response.ForumPostDetailResponse;
 import com.startmywedding.modules.forum.dto.response.ForumVoteResponse;
 import com.startmywedding.modules.forum.mapper.ForumMapper;
 import com.startmywedding.modules.forum.repository.ForumCommentRepository;
 import com.startmywedding.modules.forum.repository.ForumPostRepository;
+import com.startmywedding.modules.forum.repository.ForumVoteRepository;
 import com.startmywedding.modules.user.dto.UserAccount;
 import com.startmywedding.modules.user.service.UserService;
 
-// Posting, replying and voting. Mongo only, so no @Transactional; counters use atomic $inc
+// Posting, replying, voting, and changing your own posts and comments.
+// Mongo only, so no @Transactional; counters use atomic $inc
 @Service
 public class ForumWriteService {
 
@@ -43,6 +47,8 @@ public class ForumWriteService {
     public static final String WRITERS_ONLY = "Only couples and vendors can post in the forum";
     public static final String CATEGORY_NOT_ALLOWED = "You can't start a discussion in this category yet";
     public static final String BAD_VOTE = "Vote value must be 1 or -1";
+    public static final String NOT_YOUR_POST = "You can only change your own posts";
+    public static final String NOT_YOUR_COMMENT = "You can only change your own comments";
 
     // Same for couples and vendors (matches forumPermissions.ts). Vendor reviews need a paid advance,
     // and payments don't exist yet, so nobody can start one for now. Replies are allowed everywhere.
@@ -52,16 +58,18 @@ public class ForumWriteService {
     private final ForumQueryService queryService;
     private final ForumPostRepository postRepository;
     private final ForumCommentRepository commentRepository;
+    private final ForumVoteRepository voteRepository;
     private final MongoTemplate mongoTemplate;
     private final UserService userService;
     private final ForumAuthorNames authorNames;
 
     public ForumWriteService(ForumQueryService queryService, ForumPostRepository postRepository,
-            ForumCommentRepository commentRepository, MongoTemplate mongoTemplate, UserService userService,
-            ForumAuthorNames authorNames) {
+            ForumCommentRepository commentRepository, ForumVoteRepository voteRepository,
+            MongoTemplate mongoTemplate, UserService userService, ForumAuthorNames authorNames) {
         this.queryService = queryService;
         this.postRepository = postRepository;
         this.commentRepository = commentRepository;
+        this.voteRepository = voteRepository;
         this.mongoTemplate = mongoTemplate;
         this.userService = userService;
         this.authorNames = authorNames;
@@ -72,26 +80,44 @@ public class ForumWriteService {
         if (!POSTABLE_CATEGORIES.contains(request.category())) {
             throw new BadRequestException(CATEGORY_NOT_ALLOWED);
         }
-        String title = request.title().strip();
-        String body = request.body().strip();
-        // @Size counts spaces, so check again after trimming
-        if (title.length() < 5) {
-            throw new BadRequestException("Title must be 5 to 150 characters");
-        }
-        if (body.length() < 10) {
-            throw new BadRequestException("Body must be 10 to 5000 characters");
-        }
 
         ForumPost post = new ForumPost();
-        post.setTitle(title);
-        post.setBody(body);
+        post.setTitle(cleanTitle(request.title()));
+        post.setBody(cleanBody(request.body()));
         post.setCategory(request.category());
         post.setAuthorId(user.id());
         post.setAuthorName(authorName(user));
         post.setAuthorRole(role);
         ForumPost saved = postRepository.save(post);
         log.info("Forum post {} created by user {}", saved.getId(), user.id());
-        return ForumMapper.toDetail(saved, null);
+        return ForumMapper.toDetail(saved, null, user.id());
+    }
+
+    public ForumPostDetailResponse updatePost(AuthenticatedUser user, String id, UpdateForumPostRequest request) {
+        writerRole(user);
+        requireAuthor(user, queryService.findPost(id).getAuthorId(), NOT_YOUR_POST);
+
+        Update update = new Update().set("title", cleanTitle(request.title())).set("body", cleanBody(request.body()));
+        ForumPost updated = edit(id, update, ForumPost.class);
+        if (updated == null) {
+            throw new ResourceNotFoundException(ForumQueryService.POST_NOT_FOUND);
+        }
+        log.info("Forum post {} edited by user {}", id, user.id());
+        return queryService.toDetail(updated, user.id());
+    }
+
+    // Permanent. The post goes first: a late reply or vote then finds no post and removes itself
+    public void deletePost(AuthenticatedUser user, String id) {
+        writerRole(user);
+        requireAuthor(user, queryService.findPost(id).getAuthorId(), NOT_YOUR_POST);
+
+        ForumPost removed = mongoTemplate.findAndRemove(byId(id), ForumPost.class);
+        if (removed == null) {
+            throw new ResourceNotFoundException(ForumQueryService.POST_NOT_FOUND);
+        }
+        long comments = commentRepository.deleteByPostId(id);
+        long votes = voteRepository.deleteByPostId(id);
+        log.info("Forum post {} deleted by user {} with {} comments and {} votes", id, user.id(), comments, votes);
     }
 
     public ForumCommentResponse addComment(AuthenticatedUser user, String postId, CreateForumCommentRequest request) {
@@ -105,9 +131,40 @@ public class ForumWriteService {
         comment.setAuthorName(authorName(user));
         comment.setAuthorRole(role);
         ForumComment saved = commentRepository.save(comment);
-        mongoTemplate.updateFirst(byId(postId), new Update().inc("replyCount", 1), ForumPost.class);
+        long counted = mongoTemplate.updateFirst(byId(postId), new Update().inc("replyCount", 1), ForumPost.class)
+                .getMatchedCount();
+        if (counted == 0) {
+            // The post was deleted while we replied, so don't leave the comment behind
+            commentRepository.deleteById(saved.getId());
+            throw new ResourceNotFoundException(ForumQueryService.POST_NOT_FOUND);
+        }
         log.info("Forum comment {} added to post {} by user {}", saved.getId(), postId, user.id());
-        return ForumMapper.toComment(saved);
+        return ForumMapper.toComment(saved, user.id());
+    }
+
+    public ForumCommentResponse updateComment(AuthenticatedUser user, String id, UpdateForumCommentRequest request) {
+        writerRole(user);
+        requireAuthor(user, queryService.findComment(id).getAuthorId(), NOT_YOUR_COMMENT);
+
+        ForumComment updated = edit(id, new Update().set("body", request.body().strip()), ForumComment.class);
+        if (updated == null) {
+            throw new ResourceNotFoundException(ForumQueryService.COMMENT_NOT_FOUND);
+        }
+        log.info("Forum comment {} edited by user {}", id, user.id());
+        return ForumMapper.toComment(updated, user.id());
+    }
+
+    public void deleteComment(AuthenticatedUser user, String id) {
+        writerRole(user);
+        requireAuthor(user, queryService.findComment(id).getAuthorId(), NOT_YOUR_COMMENT);
+
+        // Only one request can remove it, so a double click lowers the count once
+        ForumComment removed = mongoTemplate.findAndRemove(byId(id), ForumComment.class);
+        if (removed == null) {
+            throw new ResourceNotFoundException(ForumQueryService.COMMENT_NOT_FOUND);
+        }
+        mongoTemplate.updateFirst(byId(removed.getPostId()), new Update().inc("replyCount", -1), ForumPost.class);
+        log.info("Forum comment {} deleted by user {}", id, user.id());
     }
 
     // One vote per user per post; a new value replaces the old one
@@ -154,9 +211,40 @@ public class ForumWriteService {
         ForumPost post = mongoTemplate.findAndModify(byId(postId), new Update().inc("voteScore", delta),
                 FindAndModifyOptions.options().returnNew(true), ForumPost.class);
         if (post == null) {
+            // The post was deleted while we voted, so don't leave the vote behind
+            voteRepository.deleteByPostId(postId);
             throw new ResourceNotFoundException(ForumQueryService.POST_NOT_FOUND);
         }
         return post.getVoteScore();
+    }
+
+    // $set on the given fields only, so a vote or reply at the same moment isn't lost. Null = deleted meanwhile
+    private <T> T edit(String id, Update update, Class<T> type) {
+        return mongoTemplate.findAndModify(byId(id), update.set("updatedAt", Instant.now()),
+                FindAndModifyOptions.options().returnNew(true), type);
+    }
+
+    private static void requireAuthor(AuthenticatedUser user, Long authorId, String message) {
+        if (!user.id().equals(authorId)) {
+            throw new ForbiddenException(message);
+        }
+    }
+
+    // @Size counts spaces, so check again after trimming
+    private static String cleanTitle(String title) {
+        String clean = title.strip();
+        if (clean.length() < 5) {
+            throw new BadRequestException("Title must be 5 to 150 characters");
+        }
+        return clean;
+    }
+
+    private static String cleanBody(String body) {
+        String clean = body.strip();
+        if (clean.length() < 10) {
+            throw new BadRequestException("Body must be 10 to 5000 characters");
+        }
+        return clean;
     }
 
     // Admins (and any future role) can't write
@@ -182,7 +270,7 @@ public class ForumWriteService {
         return Query.query(Criteria.where("postId").is(postId).and("userId").is(userId));
     }
 
-    private static Query byId(String postId) {
-        return Query.query(Criteria.where("id").is(postId));
+    private static Query byId(String id) {
+        return Query.query(Criteria.where("id").is(id));
     }
 }

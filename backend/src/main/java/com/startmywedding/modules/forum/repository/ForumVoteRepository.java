@@ -14,4 +14,7 @@ public interface ForumVoteRepository extends MongoRepository<ForumVote, String> 
 
     // The viewer's votes for one page of posts
     List<ForumVote> findByUserIdAndPostIdIn(Long userId, Collection<String> postIds);
+
+    // When the post is deleted
+    long deleteByPostId(String postId);
 }

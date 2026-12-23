@@ -20,6 +20,7 @@ import com.startmywedding.modules.forum.document.ForumCategory;
 import com.startmywedding.modules.forum.dto.request.CreateForumCommentRequest;
 import com.startmywedding.modules.forum.dto.request.CreateForumPostRequest;
 import com.startmywedding.modules.forum.dto.request.ForumVoteRequest;
+import com.startmywedding.modules.forum.dto.request.UpdateForumPostRequest;
 import com.startmywedding.modules.forum.dto.response.ForumCommentResponse;
 import com.startmywedding.modules.forum.dto.response.ForumPostDetailResponse;
 import com.startmywedding.modules.forum.dto.response.ForumPostSummaryResponse;
@@ -83,6 +84,23 @@ public class ForumController {
         return forumWriteService.createPost(user, request);
     }
 
+    @Operation(summary = "Edit your own post", description = "Title and body only; the category stays the same.")
+    @SecurityRequirement(name = OpenApiConfig.BEARER_AUTH)
+    @PutMapping("/{id}")
+    public ForumPostDetailResponse updatePost(@PathVariable("id") String id,
+            @AuthenticationPrincipal AuthenticatedUser user,
+            @Valid @RequestBody UpdateForumPostRequest request) {
+        return forumWriteService.updatePost(user, id, request);
+    }
+
+    @Operation(summary = "Delete your own post", description = "Permanent; its comments and votes go too.")
+    @SecurityRequirement(name = OpenApiConfig.BEARER_AUTH)
+    @DeleteMapping("/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void deletePost(@PathVariable("id") String id, @AuthenticationPrincipal AuthenticatedUser user) {
+        forumWriteService.deletePost(user, id);
+    }
+
     @Operation(summary = "Reply to a post (couples and vendors)")
     @SecurityRequirement(name = OpenApiConfig.BEARER_AUTH)
     @PostMapping("/{id}/comments")
@@ -110,7 +128,7 @@ public class ForumController {
         forumWriteService.removeVote(user, id);
     }
 
-    // Logged out -> no myVote
+    // Logged out -> no myVote, and mine is false
     private static Long viewerId(AuthenticatedUser user) {
         return user == null ? null : user.id();
     }
@@ -122,7 +140,8 @@ public class ForumController {
             @Parameter(description = "Zero-based page number")
             @RequestParam(name = "page", defaultValue = "0") @Min(0) int page,
             @Parameter(description = "Page size, 1 to 50")
-            @RequestParam(name = "size", defaultValue = "20") @Min(1) @Max(50) int size) {
-        return forumQueryService.listComments(id, page, size);
+            @RequestParam(name = "size", defaultValue = "20") @Min(1) @Max(50) int size,
+            @AuthenticationPrincipal AuthenticatedUser user) {
+        return forumQueryService.listComments(id, page, size, viewerId(user));
     }
 }

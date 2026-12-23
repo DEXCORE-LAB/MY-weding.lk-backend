@@ -10,5 +10,7 @@ public record ForumCommentResponse(
         String body,
         String authorName,
         ForumAuthorRole authorRole,
-        Instant createdAt) {
+        Instant createdAt,
+        // True when the caller wrote it; false when logged out
+        boolean mine) {
 }
