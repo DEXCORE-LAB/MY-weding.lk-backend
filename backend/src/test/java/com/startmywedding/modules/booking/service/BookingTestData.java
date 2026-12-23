@@ -80,6 +80,14 @@ class BookingTestData {
         return jdbc.queryForObject("SELECT count(*) FROM booking WHERE couple_user_id = ?", Integer.class, couple);
     }
 
+    Long vendorUserId(Long vendorId) {
+        return jdbc.queryForObject("SELECT user_id FROM vendor WHERE id = ?", Long.class, vendorId);
+    }
+
+    void setCoupleNames(Long couple, String bride, String groom) {
+        jdbc.update("UPDATE users SET bride_name = ?, groom_name = ? WHERE id = ?", bride, groom, couple);
+    }
+
     int taskCount(Long taskId) {
         return jdbc.queryForObject("SELECT count(*) FROM task WHERE id = ?", Integer.class, taskId);
     }

@@ -1,5 +1,6 @@
 package com.startmywedding.modules.booking.repository;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -24,15 +25,23 @@ public interface BookingRepository extends JpaRepository<Booking, Long> {
 
     List<Booking> findByCoupleUserIdOrderByCreatedAtDescIdDesc(Long coupleUserId);
 
-    // Null status = every status
+    // Every status, newest first
     @Query("""
             select b from Booking b
             where b.vendorId = :vendorId
-              and (:status is null or b.status = :status)
             order by b.createdAt desc, b.id desc
             """)
-    Page<Booking> findForVendor(@Param("vendorId") Long vendorId, @Param("status") BookingStatus status,
-            Pageable pageable);
+    Page<Booking> findForVendor(@Param("vendorId") Long vendorId, Pageable pageable);
+
+    // Only these statuses (e.g. the Past tab: REJECTED, CANCELLED, COMPLETED); never pass an empty list
+    @Query("""
+            select b from Booking b
+            where b.vendorId = :vendorId
+              and b.status in :statuses
+            order by b.createdAt desc, b.id desc
+            """)
+    Page<Booking> findForVendorByStatuses(@Param("vendorId") Long vendorId,
+            @Param("statuses") Collection<BookingStatus> statuses, Pageable pageable);
 
     // Row lock for every status change, so two changes at once can't both win
     @Lock(LockModeType.PESSIMISTIC_WRITE)

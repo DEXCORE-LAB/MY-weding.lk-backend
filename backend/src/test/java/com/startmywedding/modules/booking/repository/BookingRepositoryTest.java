@@ -196,14 +196,19 @@ class BookingRepositoryTest {
         second = save(second, "2026-12-21T10:00:00Z");
         Booking third = save(f.forOtherCouple().booking(null, BookingStatus.PENDING), "2026-12-22T10:00:00Z");
 
-        assertThat(bookingRepository.findForVendor(f.vendorId, null, PageRequest.of(0, 20)).getContent())
+        assertThat(bookingRepository.findForVendor(f.vendorId, PageRequest.of(0, 20)).getContent())
                 .extracting(Booking::getId)
                 .containsExactly(third.getId(), second.getId(), first.getId());
-        assertThat(bookingRepository.findForVendor(f.vendorId, BookingStatus.PENDING, PageRequest.of(0, 20))
-                .getContent())
+        assertThat(bookingRepository.findForVendorByStatuses(f.vendorId, List.of(BookingStatus.PENDING),
+                PageRequest.of(0, 20)).getContent())
                 .extracting(Booking::getId)
                 .containsExactly(third.getId(), first.getId());
-        assertThat(bookingRepository.findForVendor(f.vendorId + 999, null, PageRequest.of(0, 20))).isEmpty();
+        assertThat(bookingRepository.findForVendorByStatuses(f.vendorId,
+                List.of(BookingStatus.PENDING, BookingStatus.ACCEPTED, BookingStatus.CANCELLED),
+                PageRequest.of(0, 20)).getContent())
+                .extracting(Booking::getId)
+                .containsExactly(third.getId(), second.getId(), first.getId());
+        assertThat(bookingRepository.findForVendor(f.vendorId + 999, PageRequest.of(0, 20))).isEmpty();
     }
 
     @Test
