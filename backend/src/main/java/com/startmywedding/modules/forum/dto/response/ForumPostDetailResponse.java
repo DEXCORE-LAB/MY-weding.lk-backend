@@ -17,5 +17,7 @@ public record ForumPostDetailResponse(
         int voteScore,
         Instant createdAt,
         // The caller's vote (1 or -1); null when logged out or not voted
-        Integer myVote) {
+        Integer myVote,
+        // True when the caller wrote it; false when logged out
+        boolean mine) {
 }

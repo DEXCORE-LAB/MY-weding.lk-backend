@@ -35,7 +35,7 @@ public class ForumPost extends BaseDocument {
 
     private ForumAuthorRole authorRole;
 
-    // Kept in step with forum_comments when comments are added
+    // Kept in step with forum_comments when comments are added or deleted
     private int replyCount;
 
     // Upvotes minus downvotes

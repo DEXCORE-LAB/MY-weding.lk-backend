@@ -34,10 +34,11 @@ public final class ForumMapper {
     }
 
     public static ForumPostDetailResponse toDetail(ForumPost post) {
-        return toDetail(post, null);
+        return toDetail(post, null, null);
     }
 
-    public static ForumPostDetailResponse toDetail(ForumPost post, Integer myVote) {
+    // viewerId null = logged out
+    public static ForumPostDetailResponse toDetail(ForumPost post, Integer myVote, Long viewerId) {
         return new ForumPostDetailResponse(
                 post.getId(),
                 post.getTitle(),
@@ -48,16 +49,27 @@ public final class ForumMapper {
                 post.getReplyCount(),
                 post.getVoteScore(),
                 post.getCreatedAt(),
-                myVote);
+                myVote,
+                isMine(post.getAuthorId(), viewerId));
     }
 
     public static ForumCommentResponse toComment(ForumComment comment) {
+        return toComment(comment, null);
+    }
+
+    public static ForumCommentResponse toComment(ForumComment comment, Long viewerId) {
         return new ForumCommentResponse(
                 comment.getId(),
                 comment.getBody(),
                 comment.getAuthorName(),
                 comment.getAuthorRole(),
-                comment.getCreatedAt());
+                comment.getCreatedAt(),
+                isMine(comment.getAuthorId(), viewerId));
+    }
+
+    // Logged out is never the author, even if a document has no authorId
+    private static boolean isMine(Long authorId, Long viewerId) {
+        return viewerId != null && viewerId.equals(authorId);
     }
 
     // About 200 characters on one line, cut at a word, with "…" when shortened

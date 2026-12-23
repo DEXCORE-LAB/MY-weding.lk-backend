@@ -10,4 +10,7 @@ public interface ForumCommentRepository extends MongoRepository<ForumComment, St
 
     // Sort comes from the Pageable (oldest first in the service)
     Page<ForumComment> findByPostId(String postId, Pageable pageable);
+
+    // When the post is deleted
+    long deleteByPostId(String postId);
 }

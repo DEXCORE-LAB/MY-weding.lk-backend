@@ -29,6 +29,7 @@ import com.startmywedding.modules.forum.repository.ForumVoteRepository;
 public class ForumQueryService {
 
     public static final String POST_NOT_FOUND = "Forum post not found";
+    public static final String COMMENT_NOT_FOUND = "Forum comment not found";
 
     // id breaks ties so paging is stable
     private static final Sort NEWEST_FIRST = Sort.by(Sort.Direction.DESC, "createdAt", "id");
@@ -64,10 +65,14 @@ public class ForumQueryService {
     }
 
     public ForumPostDetailResponse getPost(String id, Long viewerId) {
-        ForumPost post = findPost(id);
+        return toDetail(findPost(id), viewerId);
+    }
+
+    // Also used by ForumWriteService after an edit
+    ForumPostDetailResponse toDetail(ForumPost post, Long viewerId) {
         Integer myVote = viewerId == null ? null
-                : voteRepository.findByPostIdAndUserId(id, viewerId).map(ForumVote::getValue).orElse(null);
-        return ForumMapper.toDetail(post, myVote);
+                : voteRepository.findByPostIdAndUserId(post.getId(), viewerId).map(ForumVote::getValue).orElse(null);
+        return ForumMapper.toDetail(post, myVote, viewerId);
     }
 
     // One query for the whole page, not one per post
@@ -81,11 +86,24 @@ public class ForumQueryService {
     }
 
     public PageResponse<ForumCommentResponse> listComments(String postId, int page, int size) {
+        return listComments(postId, page, size, null);
+    }
+
+    // viewerId null = logged out
+    public PageResponse<ForumCommentResponse> listComments(String postId, int page, int size, Long viewerId) {
         if (!isObjectId(postId) || !postRepository.existsById(postId)) {
             throw new ResourceNotFoundException(POST_NOT_FOUND);
         }
         Page<ForumComment> comments = commentRepository.findByPostId(postId, PageRequest.of(page, size, OLDEST_FIRST));
-        return PageResponse.from(comments.map(ForumMapper::toComment));
+        return PageResponse.from(comments.map(comment -> ForumMapper.toComment(comment, viewerId)));
+    }
+
+    // Same 404 rule as findPost; used by ForumWriteService
+    ForumComment findComment(String id) {
+        if (!isObjectId(id)) {
+            throw new ResourceNotFoundException(COMMENT_NOT_FOUND);
+        }
+        return commentRepository.findById(id).orElseThrow(() -> new ResourceNotFoundException(COMMENT_NOT_FOUND));
     }
 
     // A malformed id can't exist, so it's a 404 too (and no database call); also used by ForumWriteService
