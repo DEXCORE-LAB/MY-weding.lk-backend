@@ -2,8 +2,12 @@ package com.startmywedding.modules.user.service;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -17,6 +21,7 @@ import com.startmywedding.common.exception.ResourceNotFoundException;
 import com.startmywedding.common.security.Role;
 import com.startmywedding.modules.user.dto.CoupleNames;
 import com.startmywedding.modules.user.dto.UserAccount;
+import com.startmywedding.modules.user.dto.UserSummary;
 import com.startmywedding.modules.user.dto.response.UserResponse;
 import com.startmywedding.modules.user.entity.User;
 import com.startmywedding.modules.user.event.PasswordChangedEvent;
@@ -178,6 +183,14 @@ public class UserService {
     public Optional<CoupleNames> findCoupleNames(Long userId) {
         return userRepository.findById(userId)
                 .map(user -> new CoupleNames(user.getBrideName(), user.getGroomName()));
+    }
+
+    // Names and roles for a list of users in one query, by user id (SMW-138). Unknown ids are left out.
+    @Transactional(readOnly = true)
+    public Map<Long, UserSummary> findSummaries(Collection<Long> ids) {
+        return userRepository.findAllById(ids).stream()
+                .map(user -> new UserSummary(user.getId(), user.getFullName(), user.getRole()))
+                .collect(Collectors.toMap(UserSummary::id, Function.identity()));
     }
 
     @Transactional(readOnly = true)
