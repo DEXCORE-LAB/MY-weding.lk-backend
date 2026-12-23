@@ -32,6 +32,16 @@ public class PackageLookupService implements PackageLookup {
                 .map(PackageLookupService::toPackageForTask);
     }
 
+    @Override
+    public Optional<PackageForBooking> findForBooking(Long packageId, Long coupleUserId) {
+        if (packageId == null) {
+            return Optional.empty();
+        }
+        return packageRepository.findLookupRow(packageId)
+                .filter(row -> visibleTo(row, coupleUserId))
+                .map(PackageLookupService::toPackageForBooking);
+    }
+
     // Public is fine for anyone; private only for the couple it was made for.
     private static boolean visibleTo(PackageLookupRow row, Long coupleUserId) {
         if (PackageVisibility.PUBLIC.name().equals(row.getVisibility())) {
@@ -48,6 +58,21 @@ public class PackageLookupService implements PackageLookup {
                 row.getVendorCategoryCode(),
                 row.getName(),
                 row.getPrice(),
+                PackageStatus.PUBLISHED.name().equals(row.getStatus()),
+                row.getDeleted().intValue() == 1,
+                VendorStatus.APPROVED.name().equals(row.getVendorStatus()));
+    }
+
+    private static PackageForBooking toPackageForBooking(PackageLookupRow row) {
+        return new PackageForBooking(
+                row.getId(),
+                row.getVendorId(),
+                row.getVendorBusinessName(),
+                row.getVendorCategoryCode(),
+                row.getName(),
+                row.getDescription(),
+                row.getPrice(),
+                row.getAdvancePercent().intValue(),
                 PackageStatus.PUBLISHED.name().equals(row.getStatus()),
                 row.getDeleted().intValue() == 1,
                 VendorStatus.APPROVED.name().equals(row.getVendorStatus()));

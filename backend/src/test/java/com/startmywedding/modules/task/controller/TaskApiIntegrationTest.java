@@ -338,7 +338,8 @@ class TaskApiIntegrationTest {
 
         mockMvc.perform(delete(URL + "/" + id).header(HttpHeaders.AUTHORIZATION, token))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value(TaskErrorCodes.TASK_DELETE_NOT_ALLOWED));
+                .andExpect(jsonPath("$.code").value(TaskErrorCodes.TASK_DELETE_NOT_ALLOWED))
+                .andExpect(jsonPath("$.message").value("Cancel the booking request first."));
         assertThat(taskCount(couple)).isEqualTo(25);
     }
 

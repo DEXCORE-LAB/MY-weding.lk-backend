@@ -29,4 +29,9 @@ public interface PackageLookupRow {
 
     // 1 when deleted_at is set, else 0
     Number getDeleted();
+
+    // For the booking copy (SMW-133)
+    String getDescription();
+
+    Number getAdvancePercent();
 }

@@ -12,4 +12,9 @@ public interface PackageLookup {
      * Deleted, unpublished and not-approved-vendor packages are still returned, with their flags set.
      */
     Optional<PackageForTask> findForTask(Long packageId, Long coupleUserId);
+
+    /**
+     * Same rules as findForTask, with the extra fields the booking module copies (SMW-133).
+     */
+    Optional<PackageForBooking> findForBooking(Long packageId, Long coupleUserId);
 }

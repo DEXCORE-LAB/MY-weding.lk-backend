@@ -164,6 +164,51 @@ class PackageLookupServiceTest {
         assertThat(found.vendorCategoryCode()).isEqualTo("RECEPTION_HALL");
     }
 
+    // ---- findForBooking (SMW-133) ----
+
+    @Test
+    void bookingLookupHasDescriptionAndFeePercent() {
+        Long couple = insertUser("COUPLE");
+        Vendor vendor = saveVendor("Booking Studio", "PHOTOGRAPHER", VendorStatus.APPROVED);
+        VendorPackage pkg = savePackage(vendor, "Gold Album", "150000.00", PackageVisibility.PUBLIC, null,
+                PackageStatus.PUBLISHED);
+        pkg.setDescription("Two photographers and an album");
+        pkg.setAdvancePercent(20);
+        packageRepository.saveAndFlush(pkg);
+        clear();
+
+        PackageForBooking found = lookup.findForBooking(pkg.getId(), couple).orElseThrow();
+
+        assertThat(found.id()).isEqualTo(pkg.getId());
+        assertThat(found.vendorId()).isEqualTo(vendor.getId());
+        assertThat(found.vendorBusinessName()).isEqualTo("Booking Studio");
+        assertThat(found.vendorCategoryCode()).isEqualTo("PHOTOGRAPHER");
+        assertThat(found.name()).isEqualTo("Gold Album");
+        assertThat(found.description()).isEqualTo("Two photographers and an album");
+        assertThat(found.price()).isEqualByComparingTo("150000");
+        assertThat(found.advancePercent()).isEqualTo(20);
+        assertThat(found.published()).isTrue();
+        assertThat(found.deleted()).isFalse();
+        assertThat(found.vendorApproved()).isTrue();
+    }
+
+    @Test
+    void bookingLookupKeepsTheSameVisibilityRules() {
+        Long owner = insertUser("COUPLE");
+        VendorPackage pkg = savePackage(approvedVendor(), "Just for you", "40000", PackageVisibility.PRIVATE,
+                owner, PackageStatus.PUBLISHED);
+        pkg.setDeletedAt(Instant.now());
+        packageRepository.saveAndFlush(pkg);
+        clear();
+
+        assertThat(lookup.findForBooking(pkg.getId(), insertUser("COUPLE"))).isEmpty();
+        assertThat(lookup.findForBooking(null, owner)).isEmpty();
+        assertThat(lookup.findForBooking(999_999L, owner)).isEmpty();
+        PackageForBooking found = lookup.findForBooking(pkg.getId(), owner).orElseThrow();
+        assertThat(found.deleted()).isTrue();
+        assertThat(found.description()).isNull();
+    }
+
     // ---- helpers ----
 
     private void clear() {

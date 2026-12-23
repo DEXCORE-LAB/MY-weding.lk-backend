@@ -6,6 +6,8 @@ public final class TaskErrorCodes {
     // The task has an active package (set and not CANCELLED)
     public static final String TASK_DELETE_NOT_ALLOWED = "TASK_DELETE_NOT_ALLOWED";
     public static final String DELETE_NOT_ALLOWED_MESSAGE = "This task has a vendor package and can't be deleted";
+    // Same code, clearer message while a booking request is open (LP, SMW-133)
+    public static final String CANCEL_BOOKING_FIRST_MESSAGE = "Cancel the booking request first.";
 
     // Changing the vendor category of a task with an active package
     public static final String TASK_CATEGORY_LOCKED = "TASK_CATEGORY_LOCKED";

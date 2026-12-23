@@ -58,7 +58,9 @@ public interface VendorPackageRepository extends JpaRepository<VendorPackage, Lo
                    p.status as status,
                    p.visibility as visibility,
                    p.custom_for_couple_id as customForCoupleId,
-                   case when p.deleted_at is null then 0 else 1 end as deleted
+                   case when p.deleted_at is null then 0 else 1 end as deleted,
+                   p.description as description,
+                   p.advance_percent as advancePercent
             from vendor_package p
             join vendor v on v.id = p.vendor_id
             join vendor_category c on c.id = v.category_id
