@@ -35,7 +35,6 @@ public final class PublicEndpoints {
 
     // Public for POST only.
     public static final String[] POST = {
-            "/api/v1/contact",
             // Auth: only these exact paths. Anything else under /api/v1/auth (e.g. /me) needs a token.
             // refresh and logout use the refresh cookie, not an access token.
             "/api/v1/auth/register/couple",

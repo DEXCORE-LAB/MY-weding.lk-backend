@@ -31,7 +31,7 @@ public class PasswordChangedEmailListener {
     private final EmailService emailService;
     private final String supportEmail;
 
-    // The team inbox from the contact form is where users can reach us
+    // The team inbox is where users can reach us
     public PasswordChangedEmailListener(EmailService emailService,
             @Value("${app.contact.inbox}") String supportEmail) {
         this.emailService = emailService;
