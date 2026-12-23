@@ -11,6 +11,8 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -19,10 +21,12 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.transaction.support.TransactionOperations;
 
 import com.startmywedding.modules.task.dto.request.WeddingDetailsRequest;
 import com.startmywedding.modules.task.dto.response.WeddingDetailsResponse;
 import com.startmywedding.modules.task.entity.WeddingDetails;
+import com.startmywedding.modules.task.event.WeddingDateChangedEvent;
 import com.startmywedding.modules.task.exception.WeddingDetailsFieldException;
 import com.startmywedding.modules.task.repository.WeddingDetailsRepository;
 import com.startmywedding.modules.vendor.entity.District;
@@ -89,7 +93,7 @@ class WeddingDetailsServiceTest {
     @Test
     void nullDateIsAllowedAndClearsTheSavedOne() {
         WeddingDetails existing = details(TODAY.plusMonths(3));
-        when(repository.findByCoupleUserId(COUPLE_ID)).thenReturn(Optional.of(existing));
+        found(existing);
         when(repository.save(existing)).thenReturn(existing);
 
         assertThat(service.save(COUPLE_ID, request(null)).weddingDate()).isNull();
@@ -100,7 +104,7 @@ class WeddingDetailsServiceTest {
     void unchangedPastDateIsAllowedSoTheVenueCanBeEdited() {
         LocalDate pastWedding = LocalDate.of(2026, 11, 1);
         WeddingDetails existing = details(pastWedding);
-        when(repository.findByCoupleUserId(COUPLE_ID)).thenReturn(Optional.of(existing));
+        found(existing);
         when(repository.save(existing)).thenReturn(existing);
 
         WeddingDetailsResponse saved = service.save(COUPLE_ID,
@@ -113,7 +117,7 @@ class WeddingDetailsServiceTest {
     @Test
     void changingToAnotherPastDateIsRejected() {
         WeddingDetails existing = details(LocalDate.of(2026, 11, 1));
-        when(repository.findByCoupleUserId(COUPLE_ID)).thenReturn(Optional.of(existing));
+        found(existing);
 
         assertThatThrownBy(() -> service.save(COUPLE_ID, request(YESTERDAY)))
                 .isInstanceOf(WeddingDetailsFieldException.class);
@@ -170,10 +174,86 @@ class WeddingDetailsServiceTest {
         when(repository.findByCoupleUserId(COUPLE_ID)).thenReturn(Optional.empty()).thenReturn(Optional.of(winner));
         when(repository.saveAndFlush(any(WeddingDetails.class)))
                 .thenThrow(new DataIntegrityViolationException("Duplicate entry for key 'uk_wedding_details_couple'"));
+        // SMW-133: the update re-reads the row with a lock
+        when(repository.findByCoupleUserIdForUpdate(COUPLE_ID)).thenReturn(Optional.of(winner));
         when(repository.save(winner)).thenReturn(winner);
 
         assertThat(service.save(COUPLE_ID, request(TODAY)).weddingDate()).isEqualTo(TODAY);
         assertThat(winner.getWeddingDate()).isEqualTo(TODAY);
+    }
+
+    // ---- Date change event (SMW-133) ----
+
+    @Test
+    void changedDateIsPublishedWithTheOldAndNewDate() {
+        List<Object> published = withEvents();
+        WeddingDetails existing = details(TODAY.plusMonths(3));
+        found(existing);
+        when(repository.save(existing)).thenReturn(existing);
+
+        service.save(COUPLE_ID, request(TODAY.plusMonths(4)));
+
+        assertThat(published).containsExactly(
+                new WeddingDateChangedEvent(COUPLE_ID, TODAY.plusMonths(3), TODAY.plusMonths(4)));
+    }
+
+    @Test
+    void clearedDateIsPublishedWithANullNewDate() {
+        List<Object> published = withEvents();
+        WeddingDetails existing = details(TODAY.plusMonths(3));
+        found(existing);
+        when(repository.save(existing)).thenReturn(existing);
+
+        service.save(COUPLE_ID, request(null));
+
+        assertThat(published).containsExactly(new WeddingDateChangedEvent(COUPLE_ID, TODAY.plusMonths(3), null));
+    }
+
+    @Test
+    void sameDateWithAnotherVenuePublishesNothing() {
+        List<Object> published = withEvents();
+        WeddingDetails existing = details(TODAY.plusMonths(3));
+        found(existing);
+        when(repository.save(existing)).thenReturn(existing);
+
+        service.save(COUPLE_ID, new WeddingDetailsRequest(TODAY.plusMonths(3), "New venue", null));
+
+        assertThat(published).isEmpty();
+    }
+
+    // No row before means no booking could exist, so there's nothing to tell
+    @Test
+    void firstSavePublishesNothing() {
+        List<Object> published = withEvents();
+        when(repository.findByCoupleUserId(COUPLE_ID)).thenReturn(Optional.empty());
+        when(repository.saveAndFlush(any(WeddingDetails.class))).thenAnswer(call -> call.getArgument(0));
+
+        service.save(COUPLE_ID, request(TODAY.plusMonths(3)));
+
+        assertThat(published).isEmpty();
+    }
+
+    @Test
+    void refusedPastDatePublishesNothing() {
+        List<Object> published = withEvents();
+        found(details(TODAY.plusMonths(3)));
+
+        assertThatThrownBy(() -> service.save(COUPLE_ID, request(YESTERDAY)))
+                .isInstanceOf(WeddingDetailsFieldException.class);
+        assertThat(published).isEmpty();
+    }
+
+    // An update reads the row twice: once to choose insert or update, then locked inside the transaction
+    private void found(WeddingDetails existing) {
+        when(repository.findByCoupleUserId(COUPLE_ID)).thenReturn(Optional.of(existing));
+        when(repository.findByCoupleUserIdForUpdate(COUPLE_ID)).thenReturn(Optional.of(existing));
+    }
+
+    private List<Object> withEvents() {
+        List<Object> published = new ArrayList<>();
+        service = new WeddingDetailsService(repository, NOON, published::add,
+                TransactionOperations.withoutTransaction());
+        return published;
     }
 
     private static WeddingDetailsRequest request(LocalDate weddingDate) {

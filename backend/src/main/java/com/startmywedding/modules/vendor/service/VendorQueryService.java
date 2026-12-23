@@ -135,4 +135,15 @@ public class VendorQueryService {
         // No active check on purpose: the vendor's category can't change, so show it as is
         return VendorMapper.toMe(vendor);
     }
+
+    /**
+     * For other modules (booking, SMW-133): the logged-in vendor's id, or 403 VENDOR_NOT_APPROVED like getMine.
+     */
+    public Long getApprovedVendorId(Long userId) {
+        return vendorRepository.findByUserId(userId)
+                .filter(v -> v.getStatus() == VendorStatus.APPROVED)
+                .map(Vendor::getId)
+                .orElseThrow(() -> new ForbiddenException(PackageErrorCodes.NOT_APPROVED_MESSAGE,
+                        PackageErrorCodes.VENDOR_NOT_APPROVED));
+    }
 }

@@ -1,7 +1,9 @@
 package com.startmywedding.modules.task.service;
 
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -31,6 +33,10 @@ import com.startmywedding.modules.vendor.service.VendorQueryService;
 public class TaskService {
 
     private static final Logger log = LoggerFactory.getLogger(TaskService.class);
+
+    // A booking request is open: sent to the vendor, or accepted and waiting for payment
+    private static final Set<TaskStatus> OPEN_REQUEST_STATUSES = EnumSet.of(TaskStatus.AWAITING_VENDOR,
+            TaskStatus.AWAITING_PAYMENT);
 
     private final TaskRepository taskRepository;
     private final BudgetCategoryRepository budgetCategoryRepository;
@@ -100,8 +106,11 @@ public class TaskService {
     public void delete(Long coupleUserId, Long taskId) {
         Task task = findOwned(coupleUserId, taskId);
         if (hasActivePackage(task)) {
-            throw new BadRequestException(TaskErrorCodes.DELETE_NOT_ALLOWED_MESSAGE,
-                    TaskErrorCodes.TASK_DELETE_NOT_ALLOWED);
+            // Same 400 and code as before, so the frontend keeps working; only the message is clearer
+            String message = OPEN_REQUEST_STATUSES.contains(task.getStatus())
+                    ? TaskErrorCodes.CANCEL_BOOKING_FIRST_MESSAGE
+                    : TaskErrorCodes.DELETE_NOT_ALLOWED_MESSAGE;
+            throw new BadRequestException(message, TaskErrorCodes.TASK_DELETE_NOT_ALLOWED);
         }
         taskRepository.delete(task);
         log.info("Couple {} deleted task {}", coupleUserId, taskId);
@@ -155,6 +164,48 @@ public class TaskService {
 
         log.info("Couple {} selected package {} for task {}", coupleUserId, selected.id(), taskId);
         return TaskMapper.toResponse(task);
+    }
+
+    /**
+     * For the booking module only: the request is with the vendor. Called after selectPackageForBooking
+     * in the same transaction (from NO_VENDOR), or when a new wedding date sends an accepted booking
+     * back to the vendor (from AWAITING_PAYMENT).
+     */
+    public void markAwaitingVendor(Long coupleUserId, Long taskId, Long packageId) {
+        moveForBooking(coupleUserId, taskId, packageId,
+                EnumSet.of(TaskStatus.NO_VENDOR, TaskStatus.AWAITING_PAYMENT), TaskStatus.AWAITING_VENDOR);
+    }
+
+    /**
+     * For the booking module only: the vendor accepted, so the couple can pay later (Sprint 4).
+     */
+    public void markAwaitingPayment(Long coupleUserId, Long taskId, Long packageId) {
+        moveForBooking(coupleUserId, taskId, packageId, EnumSet.of(TaskStatus.AWAITING_VENDOR),
+                TaskStatus.AWAITING_PAYMENT);
+    }
+
+    /**
+     * For the booking module only: the request was rejected or cancelled before payment.
+     * The task goes back to NO_VENDOR without the package, so the couple can choose again.
+     */
+    public void releasePackage(Long coupleUserId, Long taskId, Long packageId) {
+        Task task = moveForBooking(coupleUserId, taskId, packageId, OPEN_REQUEST_STATUSES, TaskStatus.NO_VENDOR);
+        task.setSelectedVendorPackageId(null);
+        task.setSelectedPrice(null);
+    }
+
+    // The booking and the task must agree on the package and the status, otherwise it's a bug
+    private Task moveForBooking(Long coupleUserId, Long taskId, Long packageId, Set<TaskStatus> allowedFrom,
+            TaskStatus to) {
+        Task task = findOwned(coupleUserId, taskId);
+        TaskStatus from = task.getStatus();
+        if (!Objects.equals(task.getSelectedVendorPackageId(), packageId) || !allowedFrom.contains(from)) {
+            throw new IllegalStateException("Task " + taskId + " is " + from + " with package "
+                    + task.getSelectedVendorPackageId() + ", booking expected package " + packageId);
+        }
+        task.setStatus(to);
+        log.info("Booking moved task {} from {} to {}", taskId, from, to);
+        return task;
     }
 
     private static void clearExternalVendor(Task task) {

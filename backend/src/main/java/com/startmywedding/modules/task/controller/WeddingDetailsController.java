@@ -55,6 +55,9 @@ public class WeddingDetailsController {
     @ApiResponse(responseCode = "400", description = "fieldErrors: weddingDate in the past, venueName over 100 "
             + "characters, or an unknown district",
             content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @ApiResponse(responseCode = "409", description = "code WEDDING_DATE_HAS_OPEN_REQUESTS: clearing the date while "
+            + "booking requests are pending or accepted (SMW-133). Nothing is saved.",
+            content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     @PutMapping
     public WeddingDetailsResponse save(@Valid @RequestBody WeddingDetailsRequest request,
             @AuthenticationPrincipal AuthenticatedUser user) {

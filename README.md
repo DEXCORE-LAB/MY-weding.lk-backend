@@ -111,11 +111,20 @@ message text (messages may change). The key is left out when there is no code.
 | POST `/api/v1/vendor-applications` | 409 | `VENDOR_APPLICATION_NOT_ALLOWED` | the vendor already has a profile that is pending, approved or suspended |
 | POST `/api/v1/admin/vendor-applications/{id}/approve`, `/reject` | 409 | `APPLICATION_ALREADY_REVIEWED` | already approved or rejected, or another admin was first; reload the application |
 | POST `/api/v1/admin/vendor-applications/{id}/approve`, `/reject` | 409 | `VENDOR_STATUS_CONFLICT` | the vendor or the account isn't waiting for a review (bad data); nothing is changed |
-| Any `/api/v1/vendor/packages` endpoint | 403 | `VENDOR_NOT_APPROVED` | the vendor isn't approved (e.g. suspended) or has no vendor profile |
+| Any `/api/v1/vendor/packages` or `/api/v1/vendor/bookings` endpoint | 403 | `VENDOR_NOT_APPROVED` | the vendor isn't approved (e.g. suspended) or has no vendor profile |
 | POST `/api/v1/vendor/packages` | 400 | `PACKAGE_LIMIT_REACHED` | already at the limit of public packages (drafts and unpublished count) |
 | PUT `/api/v1/vendor/packages/{id}` | 400 | `PACKAGE_EDIT_LIMIT_REACHED` | already edited 2 times this calendar month (Asia/Colombo) |
 | PUT, DELETE `/api/v1/vendor/packages/{id}` | 400 | `PACKAGE_LOCKED` | the package has a confirmed booking |
 | Any upload (incl. POST `/api/v1/vendor-applications`) | 413 | `FILE_TOO_LARGE` | file over the size limit (10 MB per file, 12 MB per request) |
+| POST `/api/v1/couple/bookings` | 400 | `WEDDING_DATE_REQUIRED` | the couple hasn't saved a wedding date |
+| POST `/api/v1/couple/bookings` | 400 | `WEDDING_DATE_PASSED` | the wedding date is before today (Sri Lanka date) |
+| POST `/api/v1/couple/bookings` | 400 | `TASK_PACKAGE_CHANGE_NOT_ALLOWED` | the task isn't `NO_VENDOR` (e.g. it already has a request) |
+| POST `/api/v1/couple/bookings` | 400 | `PACKAGE_NOT_AVAILABLE` | the package is unpublished or deleted, or the vendor isn't approved |
+| POST `/api/v1/couple/bookings` | 400 | `PACKAGE_CATEGORY_MISMATCH` | the package is for another vendor category, or the task has no category |
+| POST `/api/v1/couple/bookings` | 409 | `PACKAGE_ALREADY_ON_TASK` | the couple already has a pending or accepted request for this package on another task |
+| POST `/api/v1/vendor/bookings/{id}/accept` | 400 | `WEDDING_DATE_PASSED` | the booking's wedding date has passed |
+| POST `/api/v1/couple/bookings/{id}/cancel`, `/api/v1/vendor/bookings/{id}/accept`, `/reject`, `/cancel` | 409 | `BOOKING_STATUS_CHANGE_NOT_ALLOWED` | the booking's status doesn't allow it (also when the other side acted first); reload the booking |
+| PUT `/api/v1/couple/wedding` | 409 | `WEDDING_DATE_HAS_OPEN_REQUESTS` | clearing the date while bookings are pending or accepted; nothing is saved |
 
 Other errors (e.g. 409 "Email already registered", 403 "Account is disabled") have no `code`.
 Validation errors (400) have no `code` either: use `fieldErrors[].field`.
@@ -481,6 +490,96 @@ Optional<PackageForTask> found = packageLookup.findForTask(packageId, coupleUser
 
 It is empty when the package doesn't exist or is private for another couple. Deleted, unpublished and
 not-approved-vendor packages are still returned, so check `deleted()`, `published()` and `vendorApproved()`.
+
+`packageLookup.findForBooking(packageId, coupleUserId)` returns `PackageForBooking`: the same fields plus
+`description` and `advancePercent`, with the same visibility rule.
+
+### Bookings (SMW-133)
+
+A couple sends a booking request for a package from one of their tasks. The vendor accepts or rejects it.
+Either side can cancel for free before payment. Payment, and with it `CONFIRMED` and `COMPLETED`, comes
+later (Sprint 4).
+
+| Endpoint | Who | Success |
+|---|---|---|
+| POST `/api/v1/couple/bookings` | `COUPLE` | 201, the new booking as `PENDING` |
+| GET `/api/v1/couple/bookings` | `COUPLE` | 200, all my bookings, newest first (array) |
+| GET `/api/v1/couple/bookings/{id}` | `COUPLE` | 200 |
+| POST `/api/v1/couple/bookings/{id}/cancel` | `COUPLE` | 200, `CANCELLED`, no request body |
+| GET `/api/v1/vendor/bookings?status=PENDING&status=ACCEPTED&page=0&size=20` | approved `VENDOR` | 200, `PageResponse`, newest first |
+| GET `/api/v1/vendor/bookings/{id}` | approved `VENDOR` | 200 |
+| POST `/api/v1/vendor/bookings/{id}/accept` | approved `VENDOR` | 200, `ACCEPTED`, no request body |
+| POST `/api/v1/vendor/bookings/{id}/reject` | approved `VENDOR` | 200, `REJECTED`, no request body |
+| POST `/api/v1/vendor/bookings/{id}/cancel` | approved `VENDOR` | 200, `CANCELLED`, no request body |
+
+401 without a valid token, 403 (no `code`) for another role, and 403 `VENDOR_NOT_APPROVED` for a vendor
+who isn't approved. Another couple's or another vendor's booking is 404 "Booking not found", the same as
+an unknown id. The vendor list: `status` can repeat (none = all statuses), `page` 0 or more, `size` 1 to 50
+(default 20); anything else is 400.
+
+POST body: `{ "taskId": 12, "packageId": 41 }`. Both are required (400 with `fieldErrors`).
+
+The couple's answer (the vendor's is different, see below):
+
+```json
+{
+  "id": 7,
+  "status": "PENDING",
+  "taskId": 12,
+  "packageId": 41,
+  "packageName": "Full Day Coverage",
+  "packageDescription": "From the bride's dressing to the going away",
+  "price": 85000.00,
+  "bookingFeePercent": 15,
+  "bookingFee": 12750.00,
+  "vendorId": 4,
+  "vendorBusinessName": "Demo Moonlight Studio",
+  "categoryCode": "PHOTOGRAPHER",
+  "weddingDate": "2027-12-04",
+  "cancelledBy": null,
+  "requestedAt": "2026-12-23T08:15:02.120Z",
+  "respondedAt": null,
+  "cancelledAt": null,
+  "updatedAt": "2026-12-23T08:15:02.120Z"
+}
+```
+
+The vendor gets no `taskId`, `vendorId`, `vendorBusinessName` or couple id. Instead it gets
+`"coupleNames": { "brideName": "...", "groomName": "..." }` (both `null` when the couple hasn't added
+names). Everything else is the same.
+
+- `status`: `PENDING`, `ACCEPTED`, `REJECTED` or `CANCELLED` today (`CONFIRMED` and `COMPLETED` exist for
+  payment). `cancelledBy`: `COUPLE` or `VENDOR`.
+- The package name, description, price, percent, vendor name and category are copied when the request is
+  sent, so later package edits don't change the booking. `bookingFee` = price × percent ÷ 100, 2 decimals
+  (half up).
+- `taskId` is `null` when the couple deleted the task later.
+
+#### Rules
+
+- **Sending a request** needs: the couple's own task (404), a wedding date that isn't in the past (Sri Lanka
+  date), a `NO_VENDOR` task, and a published package of an approved vendor in the task's category
+  (Navodya's package rules). The same package can't be on two active requests of one couple. Codes are in
+  the error table.
+- The task follows the booking: request → `AWAITING_VENDOR`; accept → `AWAITING_PAYMENT`; reject or cancel
+  → back to `NO_VENDOR`, with the package and price cleared.
+- Accept and reject work only on `PENDING`; cancel works on `PENDING` and `ACCEPTED`. Anything else, also
+  when the other side acted first, is 409 `BOOKING_STATUS_CHANGE_NOT_ALLOWED`. The vendor can't accept after
+  the wedding date (400 `WEDDING_DATE_PASSED`).
+- An accepted booking doesn't block the vendor's date. Only payment will.
+- **Wedding date changes** (PUT `/api/v1/couple/wedding`): a new date is copied to every `PENDING` and
+  `ACCEPTED` booking, and an `ACCEPTED` one goes back to `PENDING` (the vendor must accept the new date).
+  Clearing the date while such bookings exist is 409 `WEDDING_DATE_HAS_OPEN_REQUESTS`, and nothing is saved.
+- **Deleting a task** with a request (`AWAITING_VENDOR` or `AWAITING_PAYMENT`) is refused: 400
+  `TASK_DELETE_NOT_ALLOWED`, "Cancel the booking request first."
+- Two requests, actions or date changes at the same moment are made safe by row locks and two unique keys:
+  the second one waits, then gets the answer for the new state.
+
+#### Known limits
+
+- No notifications or messages yet: the vendor sees new requests only on the bookings page.
+- No payment, so nothing becomes `CONFIRMED` and no package gets `locked`.
+- Old bookings are never deleted or expired.
 
 ## Tests
 

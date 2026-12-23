@@ -10,14 +10,19 @@ import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionOperations;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.startmywedding.modules.task.dto.request.WeddingDetailsRequest;
 import com.startmywedding.modules.task.dto.response.WeddingDetailsResponse;
 import com.startmywedding.modules.task.entity.WeddingDetails;
+import com.startmywedding.modules.task.event.WeddingDateChangedEvent;
 import com.startmywedding.modules.task.exception.WeddingDetailsFieldException;
 import com.startmywedding.modules.task.mapper.WeddingDetailsMapper;
 import com.startmywedding.modules.task.repository.WeddingDetailsRepository;
@@ -40,16 +45,28 @@ public class WeddingDetailsService {
 
     private final WeddingDetailsRepository repository;
     private final Clock clock;
+    private final ApplicationEventPublisher events;
+    // Runs an update in its own transaction; save itself has none (see save)
+    private final TransactionOperations transactions;
 
     @Autowired
-    public WeddingDetailsService(WeddingDetailsRepository repository) {
-        this(repository, Clock.systemUTC());
+    public WeddingDetailsService(WeddingDetailsRepository repository, ApplicationEventPublisher events,
+            PlatformTransactionManager transactionManager) {
+        this(repository, Clock.systemUTC(), events, new TransactionTemplate(transactionManager));
     }
 
-    // For tests
+    // For tests: no events and no real transaction
     WeddingDetailsService(WeddingDetailsRepository repository, Clock clock) {
+        this(repository, clock, event -> { }, TransactionOperations.withoutTransaction());
+    }
+
+    // For tests that check the event
+    WeddingDetailsService(WeddingDetailsRepository repository, Clock clock, ApplicationEventPublisher events,
+            TransactionOperations transactions) {
         this.repository = repository;
         this.clock = clock;
+        this.events = events;
+        this.transactions = transactions;
     }
 
     @Transactional(readOnly = true)
@@ -61,6 +78,15 @@ public class WeddingDetailsService {
     @Transactional(readOnly = true)
     public Optional<LocalDate> findWeddingDate(Long coupleUserId) {
         return repository.findByCoupleUserId(coupleUserId).map(WeddingDetails::getWeddingDate);
+    }
+
+    /**
+     * For bookings only, inside the caller's transaction: the date, with the couple's row locked until that
+     * transaction ends, so a date change can't slip in while a request is being saved (SMW-133).
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Optional<LocalDate> findWeddingDateForUpdate(Long coupleUserId) {
+        return repository.findByCoupleUserIdForUpdate(coupleUserId).map(WeddingDetails::getWeddingDate);
     }
 
     // No outer transaction on purpose: after a lost insert race we need a fresh one to update the winner's row
@@ -94,13 +120,25 @@ public class WeddingDetailsService {
         return LocalDate.now(clock.withZone(SRI_LANKA));
     }
 
-    private WeddingDetailsResponse update(WeddingDetails details, LocalDate weddingDate, String venueName,
+    // One transaction for the row and everything that listens to a date change (bookings, SMW-133):
+    // if a listener refuses the change, nothing is saved
+    private WeddingDetailsResponse update(WeddingDetails found, LocalDate weddingDate, String venueName,
             District district) {
-        checkDate(weddingDate, details.getWeddingDate());
-        apply(details, weddingDate, venueName, district);
-        WeddingDetails saved = repository.save(details);
-        log.info("Couple {} changed wedding details", saved.getCoupleUserId());
-        return WeddingDetailsMapper.toResponse(saved);
+        return transactions.execute(status -> {
+            // Locked, so a booking request or another save for this couple waits until we're done
+            WeddingDetails details = repository.findByCoupleUserIdForUpdate(found.getCoupleUserId())
+                    .orElseThrow(() -> new IllegalStateException(
+                            "Wedding details of couple " + found.getCoupleUserId() + " vanished during an update"));
+            LocalDate oldDate = details.getWeddingDate();
+            checkDate(weddingDate, oldDate);
+            apply(details, weddingDate, venueName, district);
+            WeddingDetails saved = repository.save(details);
+            if (!Objects.equals(oldDate, weddingDate)) {
+                events.publishEvent(new WeddingDateChangedEvent(saved.getCoupleUserId(), oldDate, weddingDate));
+            }
+            log.info("Couple {} changed wedding details", saved.getCoupleUserId());
+            return WeddingDetailsMapper.toResponse(saved);
+        });
     }
 
     // A past date is fine if it's the one already saved, so couples can still edit the venue after the wedding (LP)
