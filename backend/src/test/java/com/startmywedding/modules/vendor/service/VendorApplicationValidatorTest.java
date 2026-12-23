@@ -17,6 +17,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -152,6 +153,20 @@ class VendorApplicationValidatorTest {
         VendorApplicationRequest r = new VendorApplicationRequest("Lotus Studio", "077-123", "PHOTOGRAPHER", "COLOMBO",
                 null, "https://facebook.com/lotus");
         assertErrors(r, null, "phone", "must be 9 to 15 digits, optionally starting with +");
+    }
+
+    // SMW-121 moved the phone rule into VendorFieldRules: the same numbers must still pass or fail
+    @ParameterizedTest
+    @ValueSource(strings = { "+94771234567", "0771234567", "94771234567", "123456789", "+123456789012345" })
+    void validPhonesAreStillAccepted(String phone) {
+        assertValid(withPhone(request(), phone), pdf());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "077-123", "12345678", "+1234567890123456", "077 123 4567", "abcdefghij",
+            "++94771234567" })
+    void badPhonesAreStillRejected(String phone) {
+        assertErrors(withPhone(request(), phone), pdf(), "phone", "must be 9 to 15 digits, optionally starting with +");
     }
 
     @Test
@@ -349,6 +364,11 @@ class VendorApplicationValidatorTest {
     private static VendorApplicationRequest withLink(VendorApplicationRequest r, String link) {
         return new VendorApplicationRequest(r.businessName(), r.phone(), r.category(), r.district(), r.description(),
                 link);
+    }
+
+    private static VendorApplicationRequest withPhone(VendorApplicationRequest r, String phone) {
+        return new VendorApplicationRequest(r.businessName(), phone, r.category(), r.district(), r.description(),
+                r.socialLink());
     }
 
     private static MockMultipartFile pdf() {

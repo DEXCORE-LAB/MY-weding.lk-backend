@@ -13,9 +13,9 @@ public record VendorApplicationRequest(
         @NotBlank @Size(max = 120)
         String businessName,
 
-        // Same rule as the couple register phone (RegisterRequest), but required here
+        // Shared with the business profile (VendorFieldRules)
         @NotBlank
-        @Pattern(regexp = "^\\+?[0-9]{9,15}$", message = "must be 9 to 15 digits, optionally starting with +")
+        @Pattern(regexp = VendorFieldRules.PHONE_REGEX, message = VendorFieldRules.PHONE_MESSAGE)
         String phone,
 
         // Category code from GET /api/v1/categories, e.g. PHOTOGRAPHER
@@ -26,11 +26,11 @@ public record VendorApplicationRequest(
         @NotBlank
         String district,
 
-        @Size(max = 2000)
+        @Size(max = VendorFieldRules.DESCRIPTION_MAX)
         String description,
 
         // Optional; blank means no link
         @Size(max = 500)
-        @Pattern(regexp = "^(\\s*|https://\\S+)$", message = "must be a link starting with https://")
+        @Pattern(regexp = VendorFieldRules.HTTPS_LINK_REGEX, message = VendorFieldRules.HTTPS_LINK_MESSAGE)
         String socialLink) {
 }

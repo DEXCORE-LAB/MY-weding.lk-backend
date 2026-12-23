@@ -32,6 +32,7 @@ import com.startmywedding.common.response.PageResponse;
 import com.startmywedding.modules.user.entity.VendorAccountStatus;
 import com.startmywedding.modules.user.service.UserService;
 import com.startmywedding.modules.user.service.VendorAccountService;
+import com.startmywedding.modules.vendor.dto.request.VendorFieldRules;
 import com.startmywedding.modules.vendor.dto.response.CategoryAttributeResponse;
 import com.startmywedding.modules.vendor.dto.response.CategoryResponse;
 import com.startmywedding.modules.vendor.dto.response.PackageAttributeResponse;
@@ -159,6 +160,36 @@ class DevVendorSeederTest {
         assertThat(vendorStatus("demo.vendor25@example.com")).contains(VendorAccountStatus.PENDING_REVIEW);
         assertThat(vendorStatus("demo.vendor26@example.com")).contains(VendorAccountStatus.PENDING_REVIEW);
         assertThat(vendorStatus("demo.couple01@example.com")).isEmpty();
+    }
+
+    @Test
+    void everyDemoVendorHasAValidTestPhone() {
+        seeder(PASSWORD).run(null);
+        clear();
+
+        assertThat(vendorRepository.findAll()).hasSize(26)
+                .allSatisfy(v -> assertThat(v.getPhone()).matches(VendorFieldRules.PHONE_REGEX));
+        assertThat(phoneOf("demo.vendor01@example.com")).isEqualTo("+94770000001");
+        assertThat(phoneOf("demo.vendor26@example.com")).isEqualTo("+94770000026");
+    }
+
+    @Test
+    void demoVendorsSeededBeforeSmw121GetAPhoneOnTheNextRun() {
+        seeder(PASSWORD).run(null);
+        // Like an old dev database: no phones, except one a developer set by hand
+        entityManager.createNativeQuery("UPDATE vendor SET phone = NULL").executeUpdate();
+        entityManager.createNativeQuery("""
+                UPDATE vendor v JOIN users u ON u.id = v.user_id SET v.phone = '+94711111111'
+                WHERE u.email = 'demo.vendor02@example.com'
+                """).executeUpdate();
+        clear();
+
+        seeder(PASSWORD).run(null);
+        clear();
+
+        assertThat(phoneOf("demo.vendor01@example.com")).isEqualTo("+94770000001");
+        assertThat(phoneOf("demo.vendor02@example.com")).isEqualTo("+94711111111");
+        assertThat(phoneOf("demo.vendor26@example.com")).isEqualTo("+94770000026");
     }
 
     @Test
@@ -334,5 +365,10 @@ class DevVendorSeederTest {
     private void clear() {
         entityManager.flush();
         entityManager.clear();
+    }
+
+    private String phoneOf(String email) {
+        return vendorRepository.findByUserId(userService.findAccountByEmail(email).orElseThrow().id())
+                .orElseThrow().getPhone();
     }
 }

@@ -10,6 +10,7 @@ import com.startmywedding.modules.vendor.dto.response.CategorySummary;
 import com.startmywedding.modules.vendor.dto.response.PackageAttributeResponse;
 import com.startmywedding.modules.vendor.dto.response.PackageResponse;
 import com.startmywedding.modules.vendor.dto.response.VendorDetailResponse;
+import com.startmywedding.modules.vendor.dto.response.VendorMeResponse;
 import com.startmywedding.modules.vendor.dto.response.VendorSummaryResponse;
 import com.startmywedding.modules.vendor.entity.CategoryAttribute;
 import com.startmywedding.modules.vendor.entity.PackageAttributeValue;
@@ -82,6 +83,23 @@ public final class VendorMapper {
                 null,
                 0,
                 packages);
+    }
+
+    // The vendor's own profile (GET/PUT /vendor/me)
+    public static VendorMeResponse toMe(Vendor vendor) {
+        return new VendorMeResponse(
+                vendor.getId(),
+                vendor.getBusinessName(),
+                vendor.getDistrict(),
+                toCategorySummary(vendor.getCategory()),
+                vendor.getDescription(),
+                vendor.getPhone(),
+                vendor.getEmail(),
+                vendor.getAddress(),
+                vendor.getWebsiteUrl(),
+                vendor.getFacebookUrl(),
+                vendor.getInstagramUrl(),
+                isVerified(vendor));
     }
 
     // Badge only for APPROVED vendors with a PDF proof; queries already filter APPROVED, this is a second check

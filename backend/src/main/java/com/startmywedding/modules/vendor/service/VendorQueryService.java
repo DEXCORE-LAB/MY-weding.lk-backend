@@ -133,7 +133,6 @@ public class VendorQueryService {
                 .orElseThrow(() -> new ForbiddenException(PackageErrorCodes.NOT_APPROVED_MESSAGE,
                         PackageErrorCodes.VENDOR_NOT_APPROVED));
         // No active check on purpose: the vendor's category can't change, so show it as is
-        return new VendorMeResponse(vendor.getId(), vendor.getBusinessName(), vendor.getDistrict(),
-                VendorMapper.toCategorySummary(vendor.getCategory()));
+        return VendorMapper.toMe(vendor);
     }
 }
