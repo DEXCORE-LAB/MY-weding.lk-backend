@@ -1,7 +1,7 @@
 # Email guide (SMW-73)
 
 One shared service sends HTML emails for every module (verification codes, password reset,
-RSVP invitations, contact form...). It lives in `com.startmywedding.common.email`.
+RSVP invitations...). It lives in `com.startmywedding.common.email`.
 Don't write your own mail code.
 
 ## How to send an email
@@ -125,7 +125,7 @@ Inside Docker Compose the backend reaches Mailpit as `mailpit:1025` (set in
 | `MAIL_FROM` | `no-reply@startmywedding.local` | required |
 | `MAIL_SMTP_AUTH` | `false` | required, usually `true` |
 | `MAIL_SMTP_STARTTLS` | `false` | required, usually `true` |
-| `CONTACT_INBOX` | `contact@startmywedding.local` | required, the team inbox for contact form messages (SMW-74) |
+| `CONTACT_INBOX` | `contact@startmywedding.local` | required, the team inbox shown in the password-changed email |
 
 Dev needs none of them. Prod has no defaults, so the app won't start if one is missing.
 SMTP connect/read/write timeouts are 5 seconds. Never commit real SMTP credentials.
