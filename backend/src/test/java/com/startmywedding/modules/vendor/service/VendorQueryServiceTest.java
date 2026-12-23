@@ -381,6 +381,7 @@ class VendorQueryServiceTest {
         assertThat(mine.category().id()).isEqualTo(photographer.getId());
         assertThat(mine.category().code()).isEqualTo("PHOTOGRAPHER");
         assertThat(mine.category().name()).isEqualTo(photographer.getName());
+        assertThat(mine.verifiedDocument()).isFalse();
     }
 
     @Test

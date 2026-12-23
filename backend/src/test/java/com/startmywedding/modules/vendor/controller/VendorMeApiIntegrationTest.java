@@ -79,8 +79,31 @@ class VendorMeApiIntegrationTest {
                 .andExpect(jsonPath("$.category.id").value(photographer.getId()))
                 .andExpect(jsonPath("$.category.code").value("PHOTOGRAPHER"))
                 .andExpect(jsonPath("$.category.name").value(photographer.getName()))
-                .andExpect(jsonPath("$.length()").value(4))
+                .andExpect(jsonPath("$.length()").value(12))
                 .andExpect(jsonPath("$.category.length()").value(3));
+    }
+
+    @Test
+    void profileFieldsAreReturnedAndEmptyOnesAreNull() throws Exception {
+        Vendor vendor = saveVendor(VendorStatus.APPROVED);
+        vendor.setDescription("We shoot weddings");
+        vendor.setPhone("+94771234567");
+        vendor.setEmail("studio@example.com");
+        vendor.setWebsiteUrl("https://studio.example.com");
+        vendor.setVerifiedDocument(true);
+        vendorRepository.saveAndFlush(vendor);
+
+        mockMvc.perform(get(URL).header(HttpHeaders.AUTHORIZATION, token(vendor.getUserId(), Role.VENDOR)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.description").value("We shoot weddings"))
+                .andExpect(jsonPath("$.phone").value("+94771234567"))
+                .andExpect(jsonPath("$.email").value("studio@example.com"))
+                .andExpect(jsonPath("$.websiteUrl").value("https://studio.example.com"))
+                .andExpect(jsonPath("$.verifiedDocument").value(true))
+                // Empty fields come back as null, not left out
+                .andExpect(jsonPath("$.address").isEmpty())
+                .andExpect(jsonPath("$.facebookUrl").isEmpty())
+                .andExpect(jsonPath("$.instagramUrl").isEmpty());
     }
 
     @Test
