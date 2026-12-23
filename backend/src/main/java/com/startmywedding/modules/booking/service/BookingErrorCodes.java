@@ -13,6 +13,11 @@ public final class BookingErrorCodes {
     // Same code when the vendor tries to accept after the wedding date (LP)
     public static final String VENDOR_DATE_PASSED_MESSAGE = "The wedding date has already passed";
 
+    // The couple tried to clear the wedding date while PENDING or ACCEPTED bookings exist, 409 (LP)
+    public static final String WEDDING_DATE_HAS_OPEN_REQUESTS = "WEDDING_DATE_HAS_OPEN_REQUESTS";
+    public static final String OPEN_REQUESTS_MESSAGE =
+            "You have open booking requests. Cancel them before removing your wedding date.";
+
     // The same package is already on another active booking of this couple, 409
     public static final String PACKAGE_ALREADY_ON_TASK = "PACKAGE_ALREADY_ON_TASK";
     public static final String PACKAGE_ALREADY_ON_TASK_MESSAGE = "You already have a request for this package";

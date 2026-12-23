@@ -74,8 +74,9 @@ public class CoupleBookingService {
         // 1) The task is the couple's own (404)
         taskService.get(coupleUserId, taskId);
 
-        // 2) A wedding date, today or later in Sri Lanka
-        LocalDate weddingDate = weddingDetailsService.findWeddingDate(coupleUserId)
+        // 2) A wedding date, today or later in Sri Lanka. The row stays locked until we commit,
+        // so a date change waits and then moves this booking too
+        LocalDate weddingDate = weddingDetailsService.findWeddingDateForUpdate(coupleUserId)
                 .orElseThrow(() -> new BadRequestException(BookingErrorCodes.DATE_REQUIRED_MESSAGE,
                         BookingErrorCodes.WEDDING_DATE_REQUIRED));
         if (weddingDate.isBefore(today())) {

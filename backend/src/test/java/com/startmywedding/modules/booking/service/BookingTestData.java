@@ -9,30 +9,30 @@ import java.util.Map;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 
-// Plain SQL rows for booking service tests, so they don't use other modules' entities. Cleans up after itself.
-class BookingTestData {
+// Plain SQL rows for booking tests (service and event packages), so they don't use other modules' entities. Cleans up after itself.
+public class BookingTestData {
 
-    static final BigDecimal PRICE = new BigDecimal("150000.00");
+    public static final BigDecimal PRICE = new BigDecimal("150000.00");
 
     private final JdbcTemplate jdbc;
     private final List<Long> users = new ArrayList<>();
     private final List<Long> vendors = new ArrayList<>();
 
-    BookingTestData(JdbcTemplate jdbc) {
+    public BookingTestData(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
     }
 
-    Long couple() {
+    public Long couple() {
         return user("COUPLE");
     }
 
-    Long coupleWithDate(LocalDate weddingDate) {
+    public Long coupleWithDate(LocalDate weddingDate) {
         Long couple = couple();
         setWeddingDate(couple, weddingDate);
         return couple;
     }
 
-    void setWeddingDate(Long couple, LocalDate weddingDate) {
+    public void setWeddingDate(Long couple, LocalDate weddingDate) {
         jdbc.update("""
                 INSERT INTO wedding_details (couple_user_id, wedding_date, created_at, updated_at)
                 VALUES (?, ?, now(6), now(6))
@@ -40,7 +40,7 @@ class BookingTestData {
                 """, couple, weddingDate);
     }
 
-    Long vendor(String categoryCode) {
+    public Long vendor(String categoryCode) {
         Long id = insert("""
                 INSERT INTO vendor (user_id, category_id, business_name, district, status, created_at, updated_at)
                 VALUES (?, ?, 'Booking Test Studio', 'COLOMBO', 'APPROVED', now(6), now(6))
@@ -50,7 +50,7 @@ class BookingTestData {
     }
 
     // Public and published, 15% booking fee
-    Long publishedPackage(Long vendorId) {
+    public Long publishedPackage(Long vendorId) {
         return insert("""
                 INSERT INTO vendor_package (vendor_id, name, description, price, advance_percent, visibility,
                                             status, created_at, updated_at)
@@ -59,7 +59,7 @@ class BookingTestData {
                 """, vendorId, PRICE);
     }
 
-    Long task(Long couple, String categoryCode) {
+    public Long task(Long couple, String categoryCode) {
         return insert("""
                 INSERT INTO task (couple_user_id, title, vendor_category_id, status, display_order, is_default,
                                   created_at, updated_at)
@@ -67,33 +67,33 @@ class BookingTestData {
                 """, couple, categoryId(categoryCode));
     }
 
-    Map<String, Object> taskRow(Long taskId) {
+    public Map<String, Object> taskRow(Long taskId) {
         return jdbc.queryForMap("SELECT status, selected_vendor_package_id, selected_price FROM task WHERE id = ?",
                 taskId);
     }
 
-    Map<String, Object> bookingRow(Long bookingId) {
+    public Map<String, Object> bookingRow(Long bookingId) {
         return jdbc.queryForMap("SELECT * FROM booking WHERE id = ?", bookingId);
     }
 
-    int bookingCount(Long couple) {
+    public int bookingCount(Long couple) {
         return jdbc.queryForObject("SELECT count(*) FROM booking WHERE couple_user_id = ?", Integer.class, couple);
     }
 
-    Long vendorUserId(Long vendorId) {
+    public Long vendorUserId(Long vendorId) {
         return jdbc.queryForObject("SELECT user_id FROM vendor WHERE id = ?", Long.class, vendorId);
     }
 
-    void setCoupleNames(Long couple, String bride, String groom) {
+    public void setCoupleNames(Long couple, String bride, String groom) {
         jdbc.update("UPDATE users SET bride_name = ?, groom_name = ? WHERE id = ?", bride, groom, couple);
     }
 
-    int taskCount(Long taskId) {
+    public int taskCount(Long taskId) {
         return jdbc.queryForObject("SELECT count(*) FROM task WHERE id = ?", Integer.class, taskId);
     }
 
     // Bookings point at tasks, packages, vendors and users, so they go first
-    void cleanUp() {
+    public void cleanUp() {
         users.forEach(id -> jdbc.update("DELETE FROM booking WHERE couple_user_id = ?", id));
         users.forEach(id -> jdbc.update("DELETE FROM task WHERE couple_user_id = ?", id));
         vendors.forEach(id -> jdbc.update("DELETE FROM vendor_package WHERE vendor_id = ?", id));
