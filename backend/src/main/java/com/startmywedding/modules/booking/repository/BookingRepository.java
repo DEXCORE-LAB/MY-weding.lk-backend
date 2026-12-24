@@ -25,6 +25,9 @@ public interface BookingRepository extends JpaRepository<Booking, Long> {
 
     List<Booking> findByCoupleUserIdOrderByCreatedAtDescIdDesc(Long coupleUserId);
 
+    // If the couple has any booking in these statuses (BookingDirectory)
+    boolean existsByCoupleUserIdAndStatusIn(Long coupleUserId, Collection<BookingStatus> statuses);
+
     // Every status, newest first
     @Query("""
             select b from Booking b

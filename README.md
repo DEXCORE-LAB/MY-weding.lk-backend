@@ -125,6 +125,12 @@ message text (messages may change). The key is left out when there is no code.
 | POST `/api/v1/vendor/bookings/{id}/accept` | 400 | `WEDDING_DATE_PASSED` | the booking's wedding date has passed |
 | POST `/api/v1/couple/bookings/{id}/cancel`, `/api/v1/vendor/bookings/{id}/accept`, `/reject`, `/cancel` | 409 | `BOOKING_STATUS_CHANGE_NOT_ALLOWED` | the booking's status doesn't allow it (also when the other side acted first); reload the booking |
 | PUT `/api/v1/couple/wedding` | 409 | `WEDDING_DATE_HAS_OPEN_REQUESTS` | clearing the date while bookings are pending or accepted; nothing is saved |
+| PUT `/api/v1/couple/gallery/post` | 400 | `GALLERY_PHOTO_INVALID` | a photo id isn't the couple's, was deleted, or is listed twice |
+| PUT `/api/v1/couple/gallery/post` | 409 | `GALLERY_BOOKING_REQUIRED` | the couple has no booking, or only rejected or cancelled ones |
+| PUT `/api/v1/couple/gallery/post` | 409 | `GALLERY_WEDDING_DETAILS_REQUIRED` | the wedding date or district isn't saved yet |
+| PUT `/api/v1/couple/gallery/post` | 409 | `GALLERY_NAMES_REQUIRED` | an old account without bride and groom names |
+| POST `/api/v1/couple/gallery/photos` | 409 | `GALLERY_PHOTO_LIMIT` | the couple already has 20 stored photos, unused ones included |
+| DELETE `/api/v1/couple/gallery/photos/{id}` | 409 | `GALLERY_PHOTO_IN_USE` | the photo is part of the post |
 
 Other errors (e.g. 409 "Email already registered", 403 "Account is disabled") have no `code`.
 Validation errors (400) have no `code` either: use `fieldErrors[].field`.
@@ -580,6 +586,28 @@ names). Everything else is the same.
 - No notifications or messages yet: the vendor sees new requests only on the bookings page.
 - No payment, so nothing becomes `CONFIRMED` and no package gets `locked`.
 - Old bookings are never deleted or expired.
+
+### Wedding gallery: couple side (SMW-137)
+
+Couples only (401 without a valid token, 403 for another role). Codes are in the error table.
+
+| Endpoint | Answer |
+|---|---|
+| GET `/api/v1/couple/gallery/post` | 200 `{postId, canPost, blockedReason, published, submission, unusedPhotos}`; `postId` (for the public link) is null until a version is approved |
+| PUT `/api/v1/couple/gallery/post` `{style, story, photoIds}` | 200, the same shape |
+| DELETE `/api/v1/couple/gallery/post` | 204, 404 without a post |
+| POST `/api/v1/couple/gallery/photos` (multipart `file`) | 201 `{id, url}` |
+| DELETE `/api/v1/couple/gallery/photos/{id}` | 204, 404 |
+
+- One post per couple. Every save makes a new version that waits for an admin; `published` stays public
+  until an admin approves a newer one. `submission` is the version that is waiting or rejected.
+- Upload photos one at a time, then send their ids in order (1 to 10, the first is the cover).
+- A couple can store 20 photos. Uploads that were never saved count too; `unusedPhotos` lists them, so they can
+  be used or deleted.
+- Names, wedding date and district are copied from the account when the couple saves.
+- Posting and editing need a `PENDING`, `ACCEPTED`, `CONFIRMED` or `COMPLETED` booking. If it's cancelled
+  later, the published post stays public.
+- A save deletes uploaded photos that no version uses. Files are deleted only after the database commit.
 
 ## Tests
 
