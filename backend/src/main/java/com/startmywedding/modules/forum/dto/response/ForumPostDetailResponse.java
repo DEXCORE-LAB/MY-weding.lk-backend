@@ -19,5 +19,7 @@ public record ForumPostDetailResponse(
         // The caller's vote (1 or -1); null when logged out or not voted
         Integer myVote,
         // True when the caller wrote it; false when logged out
-        boolean mine) {
+        boolean mine,
+        // Hidden by an admin; only the author ever sees true
+        boolean hidden) {
 }

@@ -10,11 +10,13 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 
+import com.startmywedding.common.exception.DuplicateResourceException;
 import com.startmywedding.common.exception.ResourceNotFoundException;
 import com.startmywedding.common.response.PageResponse;
 import com.startmywedding.modules.forum.document.ForumCategory;
 import com.startmywedding.modules.forum.document.ForumComment;
 import com.startmywedding.modules.forum.document.ForumPost;
+import com.startmywedding.modules.forum.document.ForumPostVisibility;
 import com.startmywedding.modules.forum.document.ForumVote;
 import com.startmywedding.modules.forum.dto.response.ForumCommentResponse;
 import com.startmywedding.modules.forum.dto.response.ForumPostDetailResponse;
@@ -53,12 +55,17 @@ public class ForumQueryService {
     // page/size limits and the q length are checked by the controller; viewerId null = logged out
     public PageResponse<ForumPostSummaryResponse> listPosts(ForumCategory category, String q, int page, int size,
             Long viewerId) {
-        // ?q= with nothing (or only spaces) means no search
-        String search = q == null || q.isBlank() ? null : q.strip();
-        return toSummaries(postRepository.search(category, search, PageRequest.of(page, size, NEWEST_FIRST)), viewerId);
+        return toSummaries(findPosts(category, q, ForumPostVisibility.VISIBLE, page, size), viewerId);
     }
 
-    // The user's own posts only, every category; no posts = an empty page
+    // Newest first; null visibility = hidden posts too, so only for ForumAdminService
+    Page<ForumPost> findPosts(ForumCategory category, String q, ForumPostVisibility visibility, int page, int size) {
+        // ?q= with nothing (or only spaces) means no search
+        String search = q == null || q.isBlank() ? null : q.strip();
+        return postRepository.search(category, search, visibility, PageRequest.of(page, size, NEWEST_FIRST));
+    }
+
+    // The user's own posts only, every category, hidden ones too; no posts = an empty page
     public PageResponse<ForumPostSummaryResponse> listMyPosts(Long userId, int page, int size) {
         return toSummaries(postRepository.findByAuthorId(userId, PageRequest.of(page, size, NEWEST_FIRST)), userId);
     }
@@ -73,7 +80,7 @@ public class ForumQueryService {
     }
 
     public ForumPostDetailResponse getPost(String id, Long viewerId) {
-        return toDetail(findPost(id), viewerId);
+        return toDetail(findPostFor(id, viewerId), viewerId);
     }
 
     // Also used by ForumWriteService after an edit
@@ -99,9 +106,12 @@ public class ForumQueryService {
 
     // viewerId null = logged out
     public PageResponse<ForumCommentResponse> listComments(String postId, int page, int size, Long viewerId) {
-        if (!isObjectId(postId) || !postRepository.existsById(postId)) {
-            throw new ResourceNotFoundException(POST_NOT_FOUND);
-        }
+        findPostFor(postId, viewerId);
+        return commentPage(postId, page, size, viewerId);
+    }
+
+    // No check of the post: the caller does that
+    PageResponse<ForumCommentResponse> commentPage(String postId, int page, int size, Long viewerId) {
         Page<ForumComment> comments = commentRepository.findByPostId(postId, PageRequest.of(page, size, OLDEST_FIRST));
         return PageResponse.from(comments.map(comment -> ForumMapper.toComment(comment, viewerId)));
     }
@@ -114,7 +124,24 @@ public class ForumQueryService {
         return commentRepository.findById(id).orElseThrow(() -> new ResourceNotFoundException(COMMENT_NOT_FOUND));
     }
 
-    // A malformed id can't exist, so it's a 404 too (and no database call); also used by ForumWriteService
+    // A hidden post is a 404 for everyone but its author; viewerId null = logged out
+    ForumPost findPostFor(String id, Long viewerId) {
+        ForumPost post = findPost(id);
+        if (post.isHidden() && (viewerId == null || !viewerId.equals(post.getAuthorId()))) {
+            throw new ResourceNotFoundException(POST_NOT_FOUND);
+        }
+        return post;
+    }
+
+    // For replies and votes: nobody can add them to a hidden post, not even its author
+    void requireOpenPost(String id, Long userId) {
+        if (findPostFor(id, userId).isHidden()) {
+            throw new DuplicateResourceException(ForumErrorCodes.POST_HIDDEN_MESSAGE,
+                    ForumErrorCodes.FORUM_POST_HIDDEN);
+        }
+    }
+
+    // Hidden or not. A malformed id can't exist, so it's a 404 too (and no database call)
     ForumPost findPost(String id) {
         if (!isObjectId(id)) {
             throw new ResourceNotFoundException(POST_NOT_FOUND);

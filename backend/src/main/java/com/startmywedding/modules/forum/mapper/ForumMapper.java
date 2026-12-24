@@ -2,7 +2,10 @@ package com.startmywedding.modules.forum.mapper;
 
 import com.startmywedding.modules.forum.document.ForumComment;
 import com.startmywedding.modules.forum.document.ForumPost;
+import com.startmywedding.modules.forum.dto.response.AdminForumPostDetailResponse;
+import com.startmywedding.modules.forum.dto.response.AdminForumPostSummaryResponse;
 import com.startmywedding.modules.forum.dto.response.ForumCommentResponse;
+import com.startmywedding.modules.forum.dto.response.ForumHiddenInfo;
 import com.startmywedding.modules.forum.dto.response.ForumPostDetailResponse;
 import com.startmywedding.modules.forum.dto.response.ForumPostSummaryResponse;
 
@@ -30,7 +33,8 @@ public final class ForumMapper {
                 post.getReplyCount(),
                 post.getVoteScore(),
                 post.getCreatedAt(),
-                myVote);
+                myVote,
+                post.isHidden());
     }
 
     public static ForumPostDetailResponse toDetail(ForumPost post) {
@@ -50,7 +54,41 @@ public final class ForumMapper {
                 post.getVoteScore(),
                 post.getCreatedAt(),
                 myVote,
-                isMine(post.getAuthorId(), viewerId));
+                isMine(post.getAuthorId(), viewerId),
+                post.isHidden());
+    }
+
+    // adminName: who hid it, null for a visible post
+    public static AdminForumPostSummaryResponse toAdminSummary(ForumPost post, String adminName) {
+        return new AdminForumPostSummaryResponse(
+                post.getId(),
+                post.getTitle(),
+                excerpt(post.getBody()),
+                post.getCategory(),
+                post.getAuthorName(),
+                post.getAuthorRole(),
+                post.getReplyCount(),
+                post.getVoteScore(),
+                post.getCreatedAt(),
+                toHiddenInfo(post, adminName));
+    }
+
+    public static AdminForumPostDetailResponse toAdminDetail(ForumPost post, String adminName) {
+        return new AdminForumPostDetailResponse(
+                post.getId(),
+                post.getTitle(),
+                post.getBody(),
+                post.getCategory(),
+                post.getAuthorName(),
+                post.getAuthorRole(),
+                post.getReplyCount(),
+                post.getVoteScore(),
+                post.getCreatedAt(),
+                toHiddenInfo(post, adminName));
+    }
+
+    private static ForumHiddenInfo toHiddenInfo(ForumPost post, String adminName) {
+        return post.isHidden() ? new ForumHiddenInfo(post.getHiddenAt(), adminName, post.getHiddenReason()) : null;
     }
 
     public static ForumCommentResponse toComment(ForumComment comment) {
