@@ -131,6 +131,8 @@ message text (messages may change). The key is left out when there is no code.
 | PUT `/api/v1/couple/gallery/post` | 409 | `GALLERY_NAMES_REQUIRED` | an old account without bride and groom names |
 | POST `/api/v1/couple/gallery/photos` | 409 | `GALLERY_PHOTO_LIMIT` | the couple already has 20 stored photos, unused ones included |
 | DELETE `/api/v1/couple/gallery/photos/{id}` | 409 | `GALLERY_PHOTO_IN_USE` | the photo is part of the post |
+| POST `/api/v1/admin/forum/posts/{id}/hide` | 409 | `FORUM_POST_ALREADY_HIDDEN` | another admin hid it first; their reason is kept, reload the post |
+| POST `/api/v1/forum/posts/{id}/comments`, PUT/DELETE `/api/v1/forum/posts/{id}/vote`, PUT `/api/v1/forum/comments/{id}` | 409 | `FORUM_POST_HIDDEN` | the author's own post is hidden by an admin (everyone else gets 404) |
 
 Other errors (e.g. 409 "Email already registered", 403 "Account is disabled") have no `code`.
 Validation errors (400) have no `code` either: use `fieldErrors[].field`.
