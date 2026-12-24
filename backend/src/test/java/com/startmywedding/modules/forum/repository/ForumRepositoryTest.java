@@ -103,7 +103,7 @@ class ForumRepositoryTest {
         List<String> postIndexes = names(mongoTemplate.indexOps(ForumPost.class).getIndexInfo());
         List<String> commentIndexes = names(mongoTemplate.indexOps(ForumComment.class).getIndexInfo());
 
-        assertThat(postIndexes).contains("category_created_idx", "created_idx");
+        assertThat(postIndexes).contains("category_created_idx", "created_idx", "author_created_idx");
         assertThat(commentIndexes).contains("post_created_idx");
     }
 

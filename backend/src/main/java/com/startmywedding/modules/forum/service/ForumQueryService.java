@@ -55,7 +55,15 @@ public class ForumQueryService {
             Long viewerId) {
         // ?q= with nothing (or only spaces) means no search
         String search = q == null || q.isBlank() ? null : q.strip();
-        Page<ForumPost> posts = postRepository.search(category, search, PageRequest.of(page, size, NEWEST_FIRST));
+        return toSummaries(postRepository.search(category, search, PageRequest.of(page, size, NEWEST_FIRST)), viewerId);
+    }
+
+    // The user's own posts only, every category; no posts = an empty page
+    public PageResponse<ForumPostSummaryResponse> listMyPosts(Long userId, int page, int size) {
+        return toSummaries(postRepository.findByAuthorId(userId, PageRequest.of(page, size, NEWEST_FIRST)), userId);
+    }
+
+    private PageResponse<ForumPostSummaryResponse> toSummaries(Page<ForumPost> posts, Long viewerId) {
         Map<String, Integer> myVotes = myVotes(viewerId, posts.getContent());
         return PageResponse.from(posts.map(post -> ForumMapper.toSummary(post, myVotes.get(post.getId()))));
     }
