@@ -168,7 +168,8 @@ class CoupleGalleryApiIntegrationTest {
 
         save(couple, "  Our day\nwas <b>great</b>  ", second, first)
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.postId").value(notNullValue()))
+                // No public link before an approval
+                .andExpect(jsonPath("$.postId").value(nullValue()))
                 .andExpect(jsonPath("$.published").value(nullValue()))
                 .andExpect(jsonPath("$.submission.status").value("PENDING"))
                 .andExpect(jsonPath("$.submission.brideName").value("Nethmi"))
@@ -205,6 +206,7 @@ class CoupleGalleryApiIntegrationTest {
 
         save(couple, "New story", fresh)
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.postId").value(notNullValue()))
                 .andExpect(jsonPath("$.published.status").value("APPROVED"))
                 .andExpect(jsonPath("$.published.story").value("Approved story"))
                 .andExpect(jsonPath("$.published.photos[*].id", contains((int) old)))
@@ -289,6 +291,8 @@ class CoupleGalleryApiIntegrationTest {
 
         setWedding(couple);
         data.setCoupleNames(couple, null, null);
+        read(couple).andExpect(jsonPath("$.canPost").value(false))
+                .andExpect(jsonPath("$.blockedReason").value("GALLERY_NAMES_REQUIRED"));
         save(couple, "Story", photo).andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("GALLERY_NAMES_REQUIRED"));
     }

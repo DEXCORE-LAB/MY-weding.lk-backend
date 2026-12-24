@@ -54,7 +54,8 @@ public class CoupleGalleryController {
     }
 
     @Operation(summary = "The couple's post: the public version, and the one that is waiting or rejected",
-            description = "Always 200. Without a post, postId, published and submission are null.")
+            description = "Always 200. Without a post, published and submission are null. postId is null until a "
+                    + "version is approved.")
     @ApiResponse(responseCode = "200", description = "The post, and if the couple can create or edit it now")
     @GetMapping("/post")
     public CoupleGalleryPostResponse get(@AuthenticationPrincipal AuthenticatedUser user) {

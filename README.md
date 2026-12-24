@@ -593,7 +593,7 @@ Couples only (401 without a valid token, 403 for another role). Codes are in the
 
 | Endpoint | Answer |
 |---|---|
-| GET `/api/v1/couple/gallery/post` | 200 `{postId, canPost, blockedReason, published, submission}`; all null without a post |
+| GET `/api/v1/couple/gallery/post` | 200 `{postId, canPost, blockedReason, published, submission}`; `postId` (for the public link) is null until a version is approved |
 | PUT `/api/v1/couple/gallery/post` `{style, story, photoIds}` | 200, the same shape |
 | DELETE `/api/v1/couple/gallery/post` | 204, 404 without a post |
 | POST `/api/v1/couple/gallery/photos` (multipart `file`) | 201 `{id, url}` |

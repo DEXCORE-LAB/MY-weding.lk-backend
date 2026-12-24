@@ -197,8 +197,10 @@ public class CoupleGalleryService {
         }
         Map<Long, GalleryPhoto> photos = photoRepository.findByPostId(post.getId()).stream()
                 .collect(Collectors.toMap(GalleryPhoto::getId, Function.identity()));
-        return new CoupleGalleryPostResponse(post.getId(), canPost, reason,
-                findVersion(versions, true).map(version -> toVersion(version, photos)).orElse(null),
+        Optional<GalleryPostVersion> published = findVersion(versions, true);
+        // The id is for the public link, which is 404 until a version is approved (LP)
+        return new CoupleGalleryPostResponse(published.isPresent() ? post.getId() : null, canPost, reason,
+                published.map(version -> toVersion(version, photos)).orElse(null),
                 findVersion(versions, false).map(version -> toVersion(version, photos)).orElse(null));
     }
 

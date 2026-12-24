@@ -12,7 +12,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 
 // The couple's own view of their post. Never use it for a public endpoint: it has waiting and rejected content.
 public record CoupleGalleryPostResponse(
-        @Schema(description = "Null when the couple has no post", nullable = true)
+        @Schema(description = "For the public link. Null until a version is approved", nullable = true)
         Long postId,
 
         @Schema(description = "If the couple can create or edit their post now")
