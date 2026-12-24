@@ -28,6 +28,12 @@ public final class GalleryErrorCodes {
     public static final String GALLERY_PHOTO_IN_USE = "GALLERY_PHOTO_IN_USE";
     public static final String PHOTO_IN_USE_MESSAGE = "This photo is part of your post. Edit the post to remove it.";
 
+    // The submission was already approved or rejected, or another admin was first, 409
+    public static final String GALLERY_ALREADY_REVIEWED = "GALLERY_ALREADY_REVIEWED";
+    public static final String ALREADY_REVIEWED_MESSAGE = "This submission has already been reviewed";
+
+    public static final String SUBMISSION_NOT_FOUND = "Submission not found. The couple may have changed their post.";
+    public static final String PUBLIC_POST_NOT_FOUND = "Gallery post not found";
     public static final String PHOTO_NOT_FOUND = "Photo not found";
     public static final String POST_NOT_FOUND = "You don't have a gallery post";
 
