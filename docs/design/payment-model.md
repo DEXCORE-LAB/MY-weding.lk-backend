@@ -3,9 +3,9 @@
 How a couple pays the booking fee (the advance) through PayHere, how that confirms a booking, and what
 happens to the booking and the money when something changes. Design only, no code.
 
-Written by KL. **Status: draft.** LP approves it, SN reviews the booking and vendor parts, N reviews the
-task parts. The rules in this document are LP's decisions, except where it says **LP to decide**. Those are
-suggestions, collected in section 11.
+Written by KL. **Status: draft.** The rules are decided by LP. SN still reviews the booking and vendor parts,
+and N the task parts. Section 1 has the main rules, and section 11 the decisions for special cases (F20 to F31
+and G1 to G4).
 
 ## 1. Rules
 
@@ -30,6 +30,7 @@ suggestions, collected in section 11.
 - The fee is held until after the wedding, then an admin releases it to the vendor.
 - The vendor chooses on each package if the fee is refundable. This decides what happens when the couple
   cancels, clears the date, or goes ahead with a date the vendor declined.
+- Refundable means: the couple can cancel and get the full fee back until the day before the wedding.
 - If the vendor cancels and an admin approves it, the couple always gets the fee back.
 - PayHere's charge comes out of the vendor's advance, not out of the couple's pocket.
 - Releases and refunds are simulated: an admin marks them as done, no money moves automatically.
@@ -114,6 +115,10 @@ task to `NO_VENDOR`. The hour after midnight gives a payment that was started la
 finish. The checkout also checks the date itself, so a late job never lets anyone start a payment late. The
 project has no scheduled jobs yet, so this will be the first one.
 
+- A booking whose payment had the wrong amount doesn't expire until the refund is done. Then the couple gets at
+  least 3 new days (F20).
+- `PENDING` bookings expire the day after the wedding date (F24).
+
 ### What the booking copies from the package
 
 Copied when the request is sent, like the price today, so later package edits change nothing for this couple:
@@ -136,13 +141,13 @@ One booking can have several payment rows, one for each time the couple goes to 
 |---|---|
 | PENDING | The couple was sent to PayHere, no final answer yet |
 | FAILED | The payment failed or the couple cancelled it on PayHere. They can try again |
-| NEEDS_REVIEW | A signed success message, but with the wrong amount or currency. An admin decides (LP to decide, F20) |
+| NEEDS_REVIEW | A signed success message, but with the wrong amount or currency. An admin refunds it (F20) |
 | HELD | Paid. The money is kept until after the wedding |
 | RELEASED | An admin marked it as paid out to the vendor |
 | REFUND_DUE | We received money that must go back to the couple |
 | REFUNDED | An admin marked the refund as done |
 | DISPUTED | The couple's bank opened a chargeback. An admin decides |
-| CHARGED_BACK | The dispute was lost, the bank took the money back (LP to decide, F23) |
+| CHARGED_BACK | The dispute was lost, the bank took the money back (F23) |
 
 **Only shown, never stored.** They are worked out from the booking, so they can't get out of step:
 
@@ -165,11 +170,13 @@ One booking can have several payment rows, one for each time the couple goes to 
 | HELD | REFUND_DUE | The couple ends a booking with a refundable fee, or an admin approves the vendor's cancellation |
 | RELEASED | REFUND_DUE | An admin approves the vendor's cancellation after an early release |
 | REFUND_DUE | REFUNDED | Admin marks the refund as done |
-| HELD, RELEASED, REFUND_DUE or REFUNDED | DISPUTED | PayHere reports a chargeback |
+| Any status except CHARGED_BACK | DISPUTED | PayHere reports a chargeback, also when its success message never came |
 | DISPUTED | The status before it, or REFUND_DUE | Admin: dispute won (F23) |
+| DISPUTED | HELD or REFUND_DUE | Admin: dispute won, and the success message hadn't come before the chargeback |
 | DISPUTED | CHARGED_BACK | Admin: dispute lost (F23) |
 
-Every other move is refused. A late "failed" message can never undo `HELD`.
+Every other move is refused. A late "failed" message can never undo `HELD`, and a late "success" can never undo
+`DISPUTED`, `REFUNDED` or `CHARGED_BACK`.
 
 ## 4. How payment maps to booking and task
 
@@ -189,6 +196,8 @@ Every other move is refused. A late "failed" message can never undo `HELD`.
 | Date change applied, vendor accepted | HELD, release moves to the new date | CONFIRMED, with the new date | CONFIRMED |
 | Date change applied, vendor declined | Same two cases as a couple cancel | CANCELLED, by COUPLE | CANCELLED |
 | Wedding is over | HELD, then RELEASED | COMPLETED | COMPLETED |
+| Dispute lost before the wedding day | CHARGED_BACK | CANCELLED, by SYSTEM | CANCELLED |
+| Dispute lost on or after the wedding day | CHARGED_BACK | Unchanged, COMPLETED stays COMPLETED | Unchanged |
 
 `CONFIRMED` is set only by a verified payment. No endpoint lets a couple, vendor or admin set it.
 
@@ -215,7 +224,7 @@ It must be public, because PayHere has no login. The signature is the proof. Thi
 | 2 | `merchant_id` is ours | 400, nothing changes |
 | 3 | `md5sig` is correct | 400, nothing changes |
 | 4 | `order_id` belongs to one of our payments | 200, log an error for an admin to check |
-| 5 | This message wasn't handled before | 200, nothing changes |
+| 5 | The payment's current status allows this move | 200, nothing changes |
 | 6 | For a success: amount and currency are the ones we saved | 200, payment `NEEDS_REVIEW` (F20) |
 
 The signature:
@@ -239,12 +248,34 @@ md5sig = UPPER(MD5(merchant_id + order_id + payhere_amount + payhere_currency + 
 | -2 | Failed | FAILED |
 | -3 | Chargeback | DISPUTED |
 
-### If the notify message never arrives
+### We expect the worst from the messages
 
-PayHere's documentation doesn't say whether it sends the message again, so we can't rely on that. For payments
-still `PENDING` after 15 minutes, a job asks PayHere's Retrieval API by `order_id`. It uses the same amount,
-currency and booking checks as the notify URL. If PayHere has no payment after 24 hours, the row becomes
-`FAILED`.
+PayHere's documentation doesn't say how often or in which order messages come, or whether a missed one is sent
+again. So the design works when a message arrives twice, late, in the wrong order, or never:
+
+| Worst case | What we do |
+|---|---|
+| **Twice** | The payment row is locked first, then its current status decides. A message that would change nothing gets 200 |
+| **Twice at the same moment** | The second one waits for the lock, then sees the new status |
+| **Same order paid twice** | The second PayHere payment id gets its own row as `REFUND_DUE` |
+| **Late** | A success after the booking was cancelled, expired or moved is refunded (F22). It never confirms anything |
+| **"Failed" or "pending" after "success"** | Ignored. Only the allowed moves in section 3 are possible |
+| **"Success" after "failed"** | Counts, with all the normal checks |
+| **"Chargeback" before "success"** | The payment becomes `DISPUTED` and confirms nothing. A success that comes later changes nothing either |
+| **Never** | We ask PayHere ourselves (below) |
+| **We crash while handling it** | The transaction rolls back and we don't answer 200. If PayHere doesn't send it again, asking them finds it |
+
+**Asking PayHere ourselves.** A job uses the Retrieval API to search by `order_id`:
+
+- For payments still `PENDING` after 15 minutes. It uses the same amount, currency and booking checks as the
+  notify URL, and handles every payment PayHere returns for that order.
+- If PayHere has no payment after 24 hours, the row becomes `FAILED`. Then we ask once a day for 7 more days, so a
+  very late payment is still found and refunded.
+- If PayHere doesn't answer, nothing changes and the job tries again. An error never counts as "not paid".
+
+**A chargeback message can also get lost.** So before an admin releases or refunds a fee, the backend asks the
+Retrieval API again. If PayHere shows a chargeback, the payment becomes `DISPUTED` instead. If PayHere doesn't
+answer, the admin gets 503 and tries again later.
 
 The Retrieval API needs its own key (App ID and App Secret). PayHere allows 20 calls in 10 seconds.
 
@@ -345,7 +376,8 @@ No new booking status. The booking stays `CONFIRMED`, and the change is stored s
 | APPLIED | The couple went ahead. Final |
 | CLOSED | Nothing was changed. Final |
 
-`closed_reason` says why: `WITHDRAWN`, `NOT_WANTED`, `NOT_DECIDED` or `DATE_CLEARED`.
+`closed_reason` says why: `WITHDRAWN`, `NOT_WANTED`, `NOT_DECIDED`, `TOO_LATE` or
+`DATE_CLEARED`.
 
 | Answer | Meaning |
 |---|---|
@@ -356,8 +388,10 @@ No new booking status. The booking stays `CONFIRMED`, and the change is stored s
 `decline_reason` keeps those three apart: `VENDOR`, `NO_ANSWER` or `VENDOR_FULL`. An answer is final, so what
 the couple sees doesn't change under them, except in the two cases below.
 
-- **A booking is confirmed while a request is open.** Its vendor is added with the answer `WAITING` and their own
-  time to answer, and the request goes back to `WAITING_FOR_VENDORS`.
+- **The couple pays a vendor while a request is open.** That vendor is added with the answer `WAITING` and their own
+  answer time (F29), and the request goes back to `WAITING_FOR_VENDORS`. The couple can't go ahead before this
+  vendor has answered or their time is up. The other answers stay. If there isn't one full day left for the vendor
+  to answer, the request closes as `TOO_LATE` and nothing changes.
 - **A confirmed booking is cancelled while a request is open.** Its answer no longer counts. If no confirmed
   booking is left, the couple can go ahead at once.
 
@@ -391,6 +425,8 @@ In one transaction:
 - The couple must confirm it first. Without that, the answer is 409 `CONFIRM_CANCEL_BOOKINGS`, and the page lists
   each booking and says if its fee comes back.
 - An open date change request is closed.
+- From the wedding day on, the date can't be cleared while there are `CONFIRMED` bookings (409 `CANCEL_TOO_LATE`),
+  the same as cancelling (G3).
 - `PENDING` and `ACCEPTED` bookings still block clearing the date, as today. The couple cancels those first.
 
 ### Tables
@@ -450,7 +486,7 @@ Nothing in this section exists yet.
 
 | Method and path | Who | Purpose |
 |---|---|---|
-| `POST /api/v1/couple/bookings/{id}/cancel` | Couple | Exists. Must also allow `CONFIRMED` |
+| `POST /api/v1/couple/bookings/{id}/cancel` | Couple | Exists. Must also allow `CONFIRMED`, until the day before the wedding (then 409 `CANCEL_TOO_LATE`) |
 | `POST /api/v1/admin/bookings/{id}/cancel-for-vendor` | Admin | Approve the vendor's cancellation |
 | `POST /api/v1/couple/date-changes` | Couple | Ask for a new date or time |
 | `GET /api/v1/couple/date-changes/current` | Couple | The open request with all answers |
@@ -489,7 +525,7 @@ Body: `{"bookingId": 12}`. Answer 201:
 | 409 | WEDDING_TIME_REQUIRED | The booking has no wedding time yet |
 | 409 | PAYMENT_DEADLINE_PASSED | The pay-by date has passed |
 | 409 | VENDOR_FULL | No place left for that date and time |
-| 409 | PAYMENT_UNDER_REVIEW | An earlier payment is `NEEDS_REVIEW` |
+| 409 | PAYMENT_UNDER_REVIEW | An earlier payment is `NEEDS_REVIEW`, its refund isn't done yet, or it is `DISPUTED` |
 | 503 | PAYMENTS_NOT_CONFIGURED | The PayHere keys are missing |
 
 ### Table `payment` (MySQL, module `modules/payment`)
@@ -528,7 +564,7 @@ Body: `{"bookingId": 12}`. Answer 201:
 | `vendor_package` | `payment_deadline_days` (0 to 90), `fee_refundable` | SN |
 | `vendor` | `max_bookings_per_half_day`, default 1 | SN |
 | Vendor service | A method that locks a vendor's row and returns the number of places, and one that sets `vendor_package.locked`. The column exists, but nothing sets it yet | SN |
-| `booking` | `wedding_time`, `payment_deadline_days`, `fee_refundable`, `pay_by` | SN |
+| `booking` | `wedding_time`, `payment_deadline_days`, `fee_refundable`, `pay_by`, `last_payment_email_on` | SN |
 | `booking` checks | Status `EXPIRED`, and `SYSTEM` for `cancelled_by` | SN |
 | Booking service | `confirmPaid`, cancel for `CONFIRMED`, counting places, date change requests, the daily job | SN |
 | Wedding date listener | Must also handle `CONFIRMED` bookings and the wedding time. Today it moves only `PENDING` and `ACCEPTED` ones | SN |
@@ -539,8 +575,8 @@ Body: `{"bookingId": 12}`. Answer 201:
 
 The database checks only that the deadline isn't negative, because the maximum of 90 is a setting.
 
-**Packages and bookings that exist already** need a value for the new columns. Suggestion: 14 days and not
-refundable, because that is closest to the old rules (LP to decide, G1).
+**Packages and bookings that exist already** need a value for the new columns. They get 14 days and not
+refundable, because that is closest to the old rules (G1).
 
 ### Which module does what
 
@@ -561,7 +597,9 @@ refundable, because that is closest to the old rules (LP to decide, G1).
 - Normal: an admin can release from the day after `booking.wedding_date`.
 - Early: only in the last 7 days before the wedding, for vendors registered for more than 3 months with at least
   5 successful bookings.
+- Not possible for refundable fees (G2).
 - Never while the payment is `DISPUTED` or has a release hold.
+- Every release first asks PayHere if the payment is still fine (section 5).
 
 ## 9. What the couple's payments page shows
 
@@ -586,6 +624,16 @@ refundable, because that is closest to the old rules (LP to decide, G1).
 - Empty state: "Nothing to pay yet. Accepted bookings will show here."
 - After PayHere the couple returns to a result page, e.g. `/couple/payments/result?paymentId=41`.
 
+### What the vendor sees when choosing
+
+On the package form, under the refund option:
+
+| Choice | Text |
+|---|---|
+| Refundable | Couples can cancel and get the full booking fee back until the day before the wedding. You then receive nothing, and the fee can't be released to you early. |
+| Not refundable | If the couple cancels after paying, you receive the booking fee after the original wedding date. |
+| Both | If you cancel a confirmed booking and an admin approves it, the couple always gets the full fee back. |
+
 ### Where the Figma screen differs
 
 The layout of "CD/Payments" (node 3003:63714) can stay. Where its sample content says something else, follow this
@@ -604,10 +652,10 @@ document:
 
 ### Keys
 
-One person owns the team's sandbox account and gives the keys privately to the people who test payments. The
-sandbox is separate from the live site and never takes real money. PayHere has its own test cards.
+KL owns the team's sandbox account and runs the full sandbox tests. The sandbox is separate from the live site and
+never takes real money. PayHere has its own test cards.
 
-Keys live in `.env` only. `.env.example` gets the names without values:
+The merchant ID and all secrets are only in KL's local `.env`. `.env.example` gets the names without values:
 
 | Variable | Purpose |
 |---|---|
@@ -617,7 +665,7 @@ Keys live in `.env` only. `.env.example` gets the names without values:
 | PAYHERE_APP_ID, PAYHERE_APP_SECRET | For the Retrieval API |
 | PAYHERE_NOTIFY_URL | Our public notify address |
 
-- Never put keys in code, commits, this document, screenshots, tickets or group chats.
+- Never put them on GitHub, in code, this document, screenshots, tickets or any chat.
 - Without the keys the backend still starts in dev, and checkout answers `PAYMENTS_NOT_CONFIGURED`.
 - `docker-compose.yml` must pass these variables to the backend. It's a shared file, so LP approves it.
 - The merchant secret belongs to one approved domain. PayHere says approval can take up to 24 hours.
@@ -626,9 +674,9 @@ Keys live in `.env` only. `.env.example` gets the names without values:
 
 - **Automated tests** send our own signed messages to the notify endpoint with a made-up secret. They need no
   account and no internet.
-- **Full sandbox test:** PayHere can't reach localhost, so one developer opens a temporary public link (a tunnel)
-  to the local backend, only while testing.
-- Must be tested: a wrong signature, a wrong amount, the same message twice, two couples paying for the last
+- **Full sandbox test:** PayHere can't reach localhost, so KL opens a temporary public link (a tunnel) to the local
+  backend, only while testing.
+- Must be tested: every worst case in section 5, a wrong signature, a wrong amount, two couples paying for the last
   place, morning plus evening plus full day, paying after a cancel or an expiry, the pay-by date and the day after
   it, and a date change where a place disappears before the couple goes ahead.
 
@@ -654,25 +702,32 @@ Checked on 24 Dec 2026. Their general FAQ pages didn't open (404), so it may say
 
 | # | What we couldn't confirm | How the design stays safe |
 |---|---|---|
-| P1 | If the notify message is sent again when our server is down, and which HTTP answer PayHere expects | We ask the Retrieval API ourselves |
-| P2 | If one payment can send several messages, or in another order | Handling a message twice changes nothing, and a late "failed" never undoes `HELD` |
+| P1 | If the notify message is sent again when our server is down, and which HTTP answer PayHere expects | We expect that it never is, and ask the Retrieval API ourselves |
+| P2 | If one payment can send several messages, or in another order | We expect both. Section 5 lists every case |
 | P3 | How long a checkout page or a pending payment stays valid | A payment that arrives too late is refunded |
 | P4 | If the paid amount can ever differ from the amount we sent | `NEEDS_REVIEW` |
-| P5 | When a chargeback message is sent, if we hear about the result, and if it costs extra | An admin checks PayHere and records the result |
-| P6 | If PayHere gives us its charge back when we refund. It does say the customer gets the full amount | Not solved. Without it, the platform loses the charge on every refund |
-| P7 | Until when a payment can be refunded. This matters for weddings a year away | Not solved. The admin may have to pay the couple back another way |
+| P5 | When a chargeback message is sent, if we hear about the result, and if it costs extra | We ask PayHere before every release and refund. An admin checks PayHere and records the result |
+| P6 | If PayHere gives us its charge back when we refund. It does say the customer gets the full amount | We expect that it doesn't, so the platform pays the charge on every refund |
+| P7 | Until when a payment can be refunded. This matters for weddings a year away | We expect a limit. If PayHere refuses, the admin pays the couple back another way and then marks it `REFUNDED` |
 | P8 | If partial refunds are possible. Two of their pages say different things | We only refund in full |
 | P9 | If our model is allowed: collecting for other businesses and keeping the money for months | Not solved. LP should ask PayHere before a real launch |
 
-## 11. LP to decide
+## 11. Decisions for special cases
 
-Section 1 has the decisions already made. These are KL's suggestions for the rest.
+All decided by LP on 24 Dec 2026.
 
 ### Payments
 
 **F20. Wrong amount paid.** The payment becomes `NEEDS_REVIEW` and the couple can't start another one. The only
-admin outcome is a full refund of what was received (`REFUND_DUE`), then the couple can pay again. The booking
-doesn't expire during the review, and the couple gets at least 3 days to pay after it, never past the wedding day.
+admin outcome is a full refund of what was received (`REFUND_DUE`). The couple can pay again once the refund is
+marked `REFUNDED`, and gets at least 3 new days:
+
+```text
+new pay_by = the later of the old pay_by and (refund date + 3 days), but never later than the wedding date
+```
+
+The booking doesn't expire while the review or the refund is open. If that takes until after the wedding day, it
+expires the day after.
 
 **F21. Two couples pay for the last place.** The payment processed first wins. The second couple's booking is
 `CANCELLED` by `SYSTEM`, their payment is `REFUND_DUE` in full, also when the package is not refundable, and they
@@ -682,21 +737,35 @@ get an email. Their task is free for another vendor.
 comes back, even if there is still a place, because the vendor may have planned without it. The couple can send a
 new request.
 
-**F23. DISPUTED.** The booking stays as it is and the fee can't be released or refunded. An admin checks the case
-in PayHere and records the result:
+**F23. DISPUTED.** While the dispute is open, the booking stays as it is and the fee can't be released or refunded.
+An admin checks the case in PayHere and records the result:
 
-| Outcome | Payment | Booking |
+| Case | Won, we keep the money | Lost, the bank took it back |
 |---|---|---|
-| Won, we keep the money | Back to the status before the dispute, or `REFUND_DUE` if a refund became due meanwhile | Unchanged |
-| Lost, the bank took it back | `CHARGED_BACK` (new, final) | `CONFIRMED` becomes `CANCELLED` by `SYSTEM` and the place is free. A finished booking stays |
+| Fee still held, before the wedding day | Back to `HELD` | `CHARGED_BACK`. The `CONFIRMED` booking becomes `CANCELLED` by `SYSTEM` and the place is free |
+| Fee already released, before the wedding day (early release) | Back to `RELEASED` | `CHARGED_BACK`. The booking is cancelled the same way. The admin asks the vendor for the money back |
+| Fee still held, wedding is over | Back to `HELD`, and it can be released | `CHARGED_BACK`. The booking stays, but there is no fee left to release to the vendor |
+| Fee already released, wedding is over | Back to `RELEASED` | `CHARGED_BACK`. The booking stays. The admin asks the vendor for the money back |
+
+- "The wedding is over" starts on the wedding day. A `COMPLETED` booking always stays `COMPLETED`, and a booking that
+  is still `CONFIRMED` then becomes `COMPLETED` as usual.
+- `released_at` stays filled after `CHARGED_BACK`, so the admin list shows which fees must come back from a vendor.
+  Getting that money back happens outside the platform.
+- If a refund became due during the dispute, a won dispute goes to `REFUND_DUE` instead.
+- If the couple was already refunded and the dispute is lost, they got the money twice. The payment is
+  `CHARGED_BACK`, `refunded_at` stays filled, and the admin contacts the couple.
 
 **F24. Requests the vendor hasn't answered when the deadline passes.** They stay `PENDING`, because the couple gets
 3 days to pay anyway if the vendor still accepts. They become `EXPIRED` the day after the wedding date. The couple
 can cancel them at any time.
 
 **F25. Reminders.** One email when the vendor accepts (with the pay-by date), one 3 days before the pay-by date, one
-on the day before it, and one when the booking expired. No reminder on the day the vendor accepted.
-`booking.last_reminder_on` stops a second email on the same day.
+on the day before it, and one when the booking expired.
+
+- If two of these fall on the same day for a booking, only one is sent. The accept email counts too, and it already
+  has the pay-by date. `booking.last_payment_email_on` remembers the day.
+- The daily job sends a couple one email with all their bookings, not one email per booking.
+- No reminder while the couple can't pay, for example during a review.
 
 **F26. Does an open complaint stop the release?** Yes. Support tickets aren't linked to a booking today, so it can't
 be automatic. The admin's release screen warns when that couple has an open complaint, and the admin can set a
@@ -723,12 +792,14 @@ means the earlier of the old and the new date:
 **F30. One open request at a time.** Yes. The couple can withdraw it any time before going ahead, and nothing changes.
 New booking requests wait until it is finished (409 `DATE_CHANGE_OPEN`), because a vendor would be asked about a date
 that may change in a few days. Paying an accepted booking is still allowed, or the couple could lose their 3 days.
+The vendor they paid is then added to the request and asked too, with their own answer time. The couple can't go
+ahead before that (section 7).
 
-**F31. Bookings that aren't paid yet.** As suggested: they go back to `PENDING` with the new date, only when the
+**F31. Bookings that aren't paid yet.** They go back to `PENDING` with the new date, only when the
 couple goes ahead. After the vendor accepts again, the pay-by date is worked out again. Until then they can be paid
 for the old date.
 
-### Questions found while writing this
+### General
 
 **G1. Values for packages that exist already.** 14 days and not refundable. The vendor can change them later. That
 counts as a package edit (2 per month), and a locked package can't be changed.
@@ -737,9 +808,9 @@ counts as a package edit (2 per month), and a locked package can't be changed.
 vendor already has the money.
 
 **G3. Until when can a couple cancel a paid booking?** Until the day before the wedding. After that they use a
-complaint.
+complaint. The package form tells the vendor this clearly when they choose "refundable" (section 9).
 
-**G4. Who owns the sandbox account?** KL.
+**G4. Who owns the sandbox account?** KL. The merchant ID and the secrets are only in KL's local `.env`.
 
 ## 12. Not part of this design
 
