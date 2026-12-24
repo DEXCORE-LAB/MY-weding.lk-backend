@@ -22,7 +22,7 @@ public interface GuestRepository extends JpaRepository<Guest, Long> {
     @Query("""
             select g from Guest g join fetch g.household h
             where h.coupleUserId = :coupleUserId
-            order by h.name, g.fullName
+            order by h.name, g.fullName, g.id
             """)
     List<Guest> findByCoupleUserId(@Param("coupleUserId") Long coupleUserId);
 
