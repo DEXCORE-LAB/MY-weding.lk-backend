@@ -17,7 +17,9 @@ import lombok.Setter;
         // List filtered by category, newest first
         @CompoundIndex(name = "category_created_idx", def = "{'category': 1, 'createdAt': -1}"),
         // All categories, newest first (createdAt lives in BaseDocument)
-        @CompoundIndex(name = "created_idx", def = "{'createdAt': -1}")
+        @CompoundIndex(name = "created_idx", def = "{'createdAt': -1}"),
+        // One author's posts, newest first (My posts)
+        @CompoundIndex(name = "author_created_idx", def = "{'authorId': 1, 'createdAt': -1}")
 })
 public class ForumPost extends BaseDocument {
 
