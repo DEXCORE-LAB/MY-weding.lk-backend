@@ -1,6 +1,7 @@
 package com.startmywedding.modules.gallery.service;
 
 import java.time.Instant;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -191,17 +192,35 @@ public class CoupleGalleryService {
     private CoupleGalleryPostResponse toResponse(GalleryPost post, Blocked blocked) {
         boolean canPost = blocked == null;
         String reason = canPost ? null : blocked.code();
-        List<GalleryPostVersion> versions = post == null ? List.of() : versionRepository.findByPostId(post.getId());
-        if (versions.isEmpty()) {
-            return new CoupleGalleryPostResponse(null, canPost, reason, null, null);
+        if (post == null) {
+            return new CoupleGalleryPostResponse(null, canPost, reason, null, null, List.of());
         }
+        List<GalleryPostVersion> versions = versionRepository.findByPostId(post.getId());
         Map<Long, GalleryPhoto> photos = photoRepository.findByPostId(post.getId()).stream()
                 .collect(Collectors.toMap(GalleryPhoto::getId, Function.identity()));
         Optional<GalleryPostVersion> published = findVersion(versions, true);
         // The id is for the public link, which is 404 until a version is approved (LP)
         return new CoupleGalleryPostResponse(published.isPresent() ? post.getId() : null, canPost, reason,
                 published.map(version -> toVersion(version, photos)).orElse(null),
-                findVersion(versions, false).map(version -> toVersion(version, photos)).orElse(null));
+                findVersion(versions, false).map(version -> toVersion(version, photos)).orElse(null),
+                unusedPhotos(versions, photos));
+    }
+
+    // Uploaded but in no version, e.g. when the couple left the page before saving
+    private List<GalleryPhotoResponse> unusedPhotos(List<GalleryPostVersion> versions,
+            Map<Long, GalleryPhoto> photos) {
+        Set<Long> used = versions.stream()
+                .flatMap(version -> version.getPhotoIds().stream())
+                .collect(Collectors.toSet());
+        return photos.values().stream()
+                .filter(photo -> !used.contains(photo.getId()))
+                .sorted(Comparator.comparing(GalleryPhoto::getId))
+                .map(this::toPhoto)
+                .toList();
+    }
+
+    private GalleryPhotoResponse toPhoto(GalleryPhoto photo) {
+        return new GalleryPhotoResponse(photo.getId(), fileStorageService.getUrl(photo.getStorageKey()));
     }
 
     private CoupleGalleryPostResponse.Version toVersion(GalleryPostVersion version, Map<Long, GalleryPhoto> photos) {
@@ -209,8 +228,7 @@ public class CoupleGalleryService {
                 version.getGroomName(), version.getWeddingDate(), version.getDistrict(), version.getStyle(),
                 version.getStory(),
                 version.getPhotoIds().stream()
-                        .map(id -> new GalleryPhotoResponse(id,
-                                fileStorageService.getUrl(photos.get(id).getStorageKey())))
+                        .map(id -> toPhoto(photos.get(id)))
                         .toList(),
                 version.getCreatedAt(), version.getRejectReason());
     }

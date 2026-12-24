@@ -55,7 +55,8 @@ public class CoupleGalleryController {
 
     @Operation(summary = "The couple's post: the public version, and the one that is waiting or rejected",
             description = "Always 200. Without a post, published and submission are null. postId is null until a "
-                    + "version is approved.")
+                    + "version is approved. unusedPhotos are uploads that are in no version; they count towards "
+                    + "the limit of 20.")
     @ApiResponse(responseCode = "200", description = "The post, and if the couple can create or edit it now")
     @GetMapping("/post")
     public CoupleGalleryPostResponse get(@AuthenticationPrincipal AuthenticatedUser user) {
@@ -92,7 +93,8 @@ public class CoupleGalleryController {
     // The part is optional here, so a missing one gets our "File is empty"
     @Operation(summary = "Upload one photo for the post",
             description = "multipart/form-data with 'file': JPEG, PNG or WebP, up to 5MB. Nobody else sees it until "
-                    + "it's in an approved post. A couple can store up to 30 photos.")
+                    + "it's in an approved post. A couple can store up to 20 photos, "
+                    + "unused ones included.")
     @ApiResponse(responseCode = "201", description = "The photo's id, to use in PUT /post")
     @ApiResponse(responseCode = "400", description = "No file, not an allowed image, or over 5MB",
             content = @Content(schema = @Schema(implementation = ErrorResponse.class)))

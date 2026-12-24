@@ -129,7 +129,7 @@ message text (messages may change). The key is left out when there is no code.
 | PUT `/api/v1/couple/gallery/post` | 409 | `GALLERY_BOOKING_REQUIRED` | the couple has no booking, or only rejected or cancelled ones |
 | PUT `/api/v1/couple/gallery/post` | 409 | `GALLERY_WEDDING_DETAILS_REQUIRED` | the wedding date or district isn't saved yet |
 | PUT `/api/v1/couple/gallery/post` | 409 | `GALLERY_NAMES_REQUIRED` | an old account without bride and groom names |
-| POST `/api/v1/couple/gallery/photos` | 409 | `GALLERY_PHOTO_LIMIT` | the couple already has 30 stored photos |
+| POST `/api/v1/couple/gallery/photos` | 409 | `GALLERY_PHOTO_LIMIT` | the couple already has 20 stored photos, unused ones included |
 | DELETE `/api/v1/couple/gallery/photos/{id}` | 409 | `GALLERY_PHOTO_IN_USE` | the photo is part of the post |
 
 Other errors (e.g. 409 "Email already registered", 403 "Account is disabled") have no `code`.
@@ -593,7 +593,7 @@ Couples only (401 without a valid token, 403 for another role). Codes are in the
 
 | Endpoint | Answer |
 |---|---|
-| GET `/api/v1/couple/gallery/post` | 200 `{postId, canPost, blockedReason, published, submission}`; `postId` (for the public link) is null until a version is approved |
+| GET `/api/v1/couple/gallery/post` | 200 `{postId, canPost, blockedReason, published, submission, unusedPhotos}`; `postId` (for the public link) is null until a version is approved |
 | PUT `/api/v1/couple/gallery/post` `{style, story, photoIds}` | 200, the same shape |
 | DELETE `/api/v1/couple/gallery/post` | 204, 404 without a post |
 | POST `/api/v1/couple/gallery/photos` (multipart `file`) | 201 `{id, url}` |
@@ -602,6 +602,8 @@ Couples only (401 without a valid token, 403 for another role). Codes are in the
 - One post per couple. Every save makes a new version that waits for an admin; `published` stays public
   until an admin approves a newer one. `submission` is the version that is waiting or rejected.
 - Upload photos one at a time, then send their ids in order (1 to 10, the first is the cover).
+- A couple can store 20 photos. Uploads that were never saved count too; `unusedPhotos` lists them, so they can
+  be used or deleted.
 - Names, wedding date and district are copied from the account when the couple saves.
 - Posting and editing need a `PENDING`, `ACCEPTED`, `CONFIRMED` or `COMPLETED` booking. If it's cancelled
   later, the published post stays public.

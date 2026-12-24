@@ -2,6 +2,7 @@ package com.startmywedding.modules.gallery.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -148,15 +149,40 @@ class CoupleGalleryApiIntegrationTest {
                 .andExpect(jsonPath("$.blockedReason").value(nullValue()))
                 .andExpect(jsonPath("$.postId").value(nullValue()))
                 .andExpect(jsonPath("$.published").value(nullValue()))
-                .andExpect(jsonPath("$.submission").value(nullValue()));
+                .andExpect(jsonPath("$.submission").value(nullValue()))
+                .andExpect(jsonPath("$.unusedPhotos", hasSize(0)));
     }
 
     @Test
     void uploadedPhotosAloneAreNotAPost() throws Exception {
-        upload(couple);
-        read(couple).andExpect(jsonPath("$.postId").value(nullValue()));
+        int photo = (int) upload(couple);
+        read(couple)
+                .andExpect(jsonPath("$.postId").value(nullValue()))
+                .andExpect(jsonPath("$.submission").value(nullValue()))
+                .andExpect(jsonPath("$.unusedPhotos[*].id", contains(photo)))
+                .andExpect(jsonPath("$.unusedPhotos[0].url").value(notNullValue()));
         remove(couple).andExpect(status().isNotFound());
         assertThat(storedFiles()).hasSize(1);
+    }
+
+    @Test
+    void unusedPhotosAreOnlyTheOnesInNoVersion() throws Exception {
+        long approved = upload(couple);
+        save(couple, "Approved story", approved).andExpect(status().isOk());
+        approve();
+        long waiting = upload(couple);
+        save(couple, "Edit", waiting).andExpect(status().isOk())
+                .andExpect(jsonPath("$.unusedPhotos", hasSize(0)));
+        long first = upload(couple);
+        long second = upload(couple);
+        upload(readyCouple());
+
+        read(couple).andExpect(jsonPath("$.unusedPhotos[*].id", contains((int) first, (int) second)));
+        // One is deleted, the other is used in the next save
+        removePhoto(couple, first).andExpect(status().isNoContent());
+        save(couple, "Edit again", second).andExpect(status().isOk())
+                .andExpect(jsonPath("$.submission.photos[*].id", contains((int) second)))
+                .andExpect(jsonPath("$.unusedPhotos", hasSize(0)));
     }
 
     // ---- Saving ----
@@ -327,13 +353,27 @@ class CoupleGalleryApiIntegrationTest {
     }
 
     @Test
-    void theThirtyFirstPhotoIsRefusedAndLeavesNoFile() throws Exception {
-        for (int i = 0; i < 30; i++) {
+    void theTwentyFirstPhotoIsRefusedAndLeavesNoFile() throws Exception {
+        for (int i = 0; i < 20; i++) {
             upload(couple);
         }
         uploadRaw(couple).andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("GALLERY_PHOTO_LIMIT"));
-        assertThat(storedFiles()).hasSize(30);
+        assertThat(storedFiles()).hasSize(20);
+    }
+
+    @Test
+    void atTheLimitRemovingAPhotoFromTheWaitingEditMakesRoom() throws Exception {
+        save(couple, "Approved story", uploadTen()).andExpect(status().isOk());
+        approve();
+        long[] waiting = uploadTen();
+        save(couple, "Edit", waiting).andExpect(status().isOk());
+
+        uploadRaw(couple).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("GALLERY_PHOTO_LIMIT"));
+        save(couple, "Edit", Arrays.copyOf(waiting, 9)).andExpect(status().isOk());
+        uploadRaw(couple).andExpect(status().isCreated());
+        assertThat(storedFiles()).hasSize(20);
     }
 
     @Test
@@ -495,6 +535,14 @@ class CoupleGalleryApiIntegrationTest {
         uploadRaw(coupleId).andExpect(status().isCreated());
         return jdbc.queryForObject("SELECT max(p.id) FROM gallery_photo p JOIN gallery_post g ON g.id = p.post_id "
                 + "WHERE g.couple_user_id = ?", Long.class, coupleId);
+    }
+
+    private long[] uploadTen() throws Exception {
+        long[] ids = new long[10];
+        for (int i = 0; i < ids.length; i++) {
+            ids[i] = upload(couple);
+        }
+        return ids;
     }
 
     private ResultActions uploadRaw(Long coupleId) throws Exception {

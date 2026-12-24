@@ -26,7 +26,11 @@ public record CoupleGalleryPostResponse(
         Version published,
 
         @Schema(description = "The version that is waiting for an admin or was rejected", nullable = true)
-        Version submission) {
+        Version submission,
+
+        @Schema(description = "Uploaded photos that are in neither version, oldest first. They count towards the limit "
+                + "of 20. Use them in PUT /post or delete them; the next save deletes the ones it doesn't use")
+        List<GalleryPhotoResponse> unusedPhotos) {
 
     public record Version(
             Long id,
