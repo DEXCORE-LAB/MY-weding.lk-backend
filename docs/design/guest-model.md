@@ -94,7 +94,7 @@ instead: no extra table, no one-to-one join, no unique key to keep in sync.
 
 Not stored, because they can be derived:
 - Household answer and number of people coming = count of the household's ACCEPTED guests.
-- Whether the household answered = `first_responded_at IS NOT NULL`.
+- Whether the household answered through the link = `first_responded_at IS NOT NULL`.
 - `max_guests`: with only listed guests (no plus-ones), it's the number of guests in the
   household. Plus-ones come later and will add a column then.
 
@@ -197,6 +197,7 @@ unknown id. The RSVP endpoints are public: `/api/v1/rsvp/**` is in `PublicEndpoi
 | POST `/api/v1/couple/households/{id}/rsvp-link` | 200 `{url, deadline}`; first call creates the invitation, later calls replace the token | 404 |
 | GET `/api/v1/couple/households/{id}/rsvp-link` | 200 `{url, deadline}` | 404 (household, or no link yet) |
 | PUT `/api/v1/couple/households/{id}/rsvp-deadline` | 200 `{url, deadline}`; `null` removes it | 400, 404 (household, or no link yet) |
+| GET `/api/v1/couple/rsvps` | 200, list by household name, each `{householdId, householdName, hasLink, deadline, lastRespondedAt, message, guests[{id, fullName, rsvpStatus, rsvpUpdatedBy}]}` | |
 | GET `/api/v1/rsvp/{token}` | 200 `{householdName, guests[{id, fullName, rsvpStatus}], message, deadline, open, brideName, groomName, weddingDate, venueName, lastRespondedAt}` | 404 |
 | PUT `/api/v1/rsvp/{token}` | 200, same shape as GET | 400, 404 |
 
@@ -220,6 +221,11 @@ unknown id. The RSVP endpoints are public: `/api/v1/rsvp/**` is in `PublicEndpoi
 - PUT `/rsvp/{token}` needs exactly one answer per guest of the household (ACCEPTED, DECLINED or
   MAYBE; PENDING is refused as a malformed body). It sets `first_responded_at` once,
   `last_responded_at` every time, and replaces `rsvp_message` (blank clears it).
+- `/couple/rsvps` (SMW-127) lists every household, also without guests or a link, in three queries in total. It
+  never returns the link, phones or emails. `lastRespondedAt` is only set by a reply through the link; answers
+  the couple entered have `rsvpUpdatedBy` COUPLE. A replaced link keeps the reply and message.
+- A household has "replied" when every guest has an answer, whoever entered it (LP, 24 Dec). The page works
+  this out from `guests`, so the API has no field for it.
 - A badly shaped, unknown, replaced or wrong-case token gets the same 404 "RSVP link not found".
 - The token is never logged. `GlobalExceptionHandler` writes `/api/v1/rsvp/***` in its log lines;
   error bodies keep the real path (the caller already has the token).
@@ -246,4 +252,4 @@ Validation errors are 400 with `fieldErrors`.
 - `tableLabel` is free text; table and chair counts from the reception hall vendor come later.
 - Two family members answering at the same time: the last answer wins.
 - No plus-ones (Sprint 1 decision).
-- The summary has no `householdsResponded`; it can come later from the invitation side.
+- The summary has no `householdsResponded`: the RSVP page counts it from `/couple/rsvps`.
