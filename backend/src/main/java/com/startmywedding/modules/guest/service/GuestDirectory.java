@@ -2,8 +2,10 @@ package com.startmywedding.modules.guest.service;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -51,6 +53,18 @@ public class GuestDirectory {
                 guestRepository.findByHouseholdIdOrderByFullNameAsc(householdId).stream()
                         .map(g -> new RsvpHousehold.Guest(g.getId(), g.getFullName(), g.getRsvpStatus()))
                         .toList()));
+    }
+
+    // Every household of the couple by name, also those without guests. Two queries, however many there are.
+    public List<HouseholdReplies> findHouseholdReplies(Long coupleUserId) {
+        Map<Long, List<HouseholdReplies.Guest>> guests = guestRepository.findByCoupleUserId(coupleUserId).stream()
+                .collect(Collectors.groupingBy(g -> g.getHousehold().getId(), Collectors.mapping(
+                        g -> new HouseholdReplies.Guest(g.getId(), g.getFullName(), g.getRsvpStatus(),
+                                g.getRsvpUpdatedBy()),
+                        Collectors.toList())));
+        return householdRepository.findByCoupleUserIdOrderByNameAscIdAsc(coupleUserId).stream()
+                .map(h -> new HouseholdReplies(h.getId(), h.getName(), guests.getOrDefault(h.getId(), List.of())))
+                .toList();
     }
 
     /**

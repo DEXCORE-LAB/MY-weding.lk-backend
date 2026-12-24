@@ -90,10 +90,33 @@ class GuestDirectoryTest {
     }
 
     @Test
+    void householdRepliesKeepTheOrderAndIncludeHouseholdsWithoutGuests() {
+        Household perera = household(5L, "Perera family");
+        Household silva = household(6L, "Silva family");
+        Guest nimal = guest(1L, "Nimal", RsvpStatus.ACCEPTED, "Table 7");
+        nimal.setHousehold(perera);
+        nimal.setRsvpUpdatedBy(RsvpUpdatedBy.COUPLE);
+        when(guestRepository.findByCoupleUserId(7L)).thenReturn(List.of(nimal));
+        when(householdRepository.findByCoupleUserIdOrderByNameAscIdAsc(7L)).thenReturn(List.of(perera, silva));
+
+        assertThat(directory.findHouseholdReplies(7L)).containsExactly(
+                new HouseholdReplies(5L, "Perera family", List.of(new HouseholdReplies.Guest(1L, "Nimal",
+                        RsvpStatus.ACCEPTED, RsvpUpdatedBy.COUPLE))),
+                new HouseholdReplies(6L, "Silva family", List.of()));
+    }
+
+    @Test
     void unknownHouseholdIsEmpty() {
         when(householdRepository.findById(HOUSEHOLD_ID)).thenReturn(Optional.empty());
 
         assertThat(directory.findRsvpHousehold(HOUSEHOLD_ID)).isEmpty();
+    }
+
+    private static Household household(Long id, String name) {
+        Household household = new Household();
+        household.setId(id);
+        household.setName(name);
+        return household;
     }
 
     private static Guest guest(Long id, String name, RsvpStatus status, String table) {
