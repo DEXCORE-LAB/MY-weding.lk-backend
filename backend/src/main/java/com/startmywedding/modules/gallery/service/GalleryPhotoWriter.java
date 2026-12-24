@@ -25,8 +25,8 @@ import com.startmywedding.modules.gallery.repository.GalleryPostVersionRepositor
 @Transactional
 public class GalleryPhotoWriter {
 
-    // 10 in the public post, 10 in the waiting one and 10 new ones for the next edit
-    static final int MAX_STORED_PHOTOS = 30;
+    // Enough for 10 in the public post and 10 in the waiting or rejected one. Unused uploads count too (LP)
+    static final int MAX_STORED_PHOTOS = 20;
 
     private static final Logger log = LoggerFactory.getLogger(GalleryPhotoWriter.class);
 
