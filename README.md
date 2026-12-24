@@ -131,6 +131,7 @@ message text (messages may change). The key is left out when there is no code.
 | PUT `/api/v1/couple/gallery/post` | 409 | `GALLERY_NAMES_REQUIRED` | an old account without bride and groom names |
 | POST `/api/v1/couple/gallery/photos` | 409 | `GALLERY_PHOTO_LIMIT` | the couple already has 20 stored photos, unused ones included |
 | DELETE `/api/v1/couple/gallery/photos/{id}` | 409 | `GALLERY_PHOTO_IN_USE` | the photo is part of the post |
+| POST `/api/v1/admin/gallery/submissions/{id}/approve`, `/reject` | 409 | `GALLERY_ALREADY_REVIEWED` | already approved or rejected, or another admin was first; reload the submission |
 
 Other errors (e.g. 409 "Email already registered", 403 "Account is disabled") have no `code`.
 Validation errors (400) have no `code` either: use `fieldErrors[].field`.
@@ -608,6 +609,23 @@ Couples only (401 without a valid token, 403 for another role). Codes are in the
 - Posting and editing need a `PENDING`, `ACCEPTED`, `CONFIRMED` or `COMPLETED` booking. If it's cancelled
   later, the published post stays public.
 - A save deletes uploaded photos that no version uses. Files are deleted only after the database commit.
+
+### Wedding gallery: admin review and public pages (SMW-137)
+
+| Endpoint | Who | Answer |
+|---|---|---|
+| GET `/api/v1/admin/gallery/submissions?status=&page=&size=` | admin | 200, a page, newest first; without `status` all of them |
+| GET `/api/v1/admin/gallery/submissions/{id}` | admin | 200 `{submission, reviewedAt, published}`, 404 |
+| POST `/api/v1/admin/gallery/submissions/{id}/approve` | admin | 200, the same shape, 404, 409 |
+| POST `/api/v1/admin/gallery/submissions/{id}/reject` `{reason}` | admin | 200, the same shape, 400, 404, 409 |
+| GET `/api/v1/gallery/posts?page=&size=` | everyone | 200, a page of `{id, brideName, groomName, weddingDate, district, style, coverUrl}`, latest approval first |
+| GET `/api/v1/gallery/posts/{id}` | everyone | 200, the same without `coverUrl`, plus `story` and `photoUrls` (the first is the cover); 404 |
+
+- The public endpoints return approved content only. A waiting or rejected version is never there.
+- Every couple save has a new submission id. The old id is 404, so an admin can't approve something they haven't seen.
+- `published` is the public version to compare an edit with; null when there is none.
+- Approving an edit replaces the public version and deletes the photos only the old one used. Rejecting changes
+  nothing public. `reason` is required (up to 500 characters), and the couple sees it.
 
 ## Tests
 
