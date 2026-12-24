@@ -74,8 +74,11 @@ services:
     volumes:
       # Vendor proof PDFs, kept when the container is rebuilt
       - private-documents:/app/private-documents
+      # Uploaded images (local storage), kept when the container is rebuilt
+      - uploads:/app/uploads
 
 volumes:
   mongo-data:
   mysql-data:
   private-documents:
+  uploads:
