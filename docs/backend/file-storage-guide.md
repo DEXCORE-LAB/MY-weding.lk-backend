@@ -57,8 +57,8 @@ Controller side: take the file with `@RequestParam("file") MultipartFile file` o
 | Setting | Value | Property |
 |---|---|---|
 | File types | JPEG, PNG, WebP | `app.storage.allowed-types=jpeg,png,webp` |
-| Max per file | 5MB | `app.storage.max-file-size` and `spring.servlet.multipart.max-file-size` |
-| Max per request | 20MB (e.g. several photos at once) | `spring.servlet.multipart.max-request-size` |
+| Max per image | 5MB | `app.storage.max-file-size` |
+| Max per request | 12MB, so send photos one at a time | `spring.servlet.multipart.max-request-size` |
 | URL expiry (S3) | 60 minutes | `app.storage.s3.url-expiry` |
 
 The type is checked from the file's first bytes ("magic bytes"). A text file renamed to `photo.jpg` is
@@ -86,7 +86,7 @@ Errors your endpoint returns automatically (via `GlobalExceptionHandler`, no ext
   sets `local` with the `prod` profile.
 - Running from the repo root puts files in `uploads/`. Running from `backend/` puts them in `backend/uploads/`.
   Both are git-ignored. Delete the folder whenever you like.
-- In Docker Compose the files stay inside the container and are lost when it's rebuilt. That's fine for dev.
+- In Docker Compose the files are in the `uploads` volume, so they're kept when the container is rebuilt.
 
 ## Configuration (.env)
 
