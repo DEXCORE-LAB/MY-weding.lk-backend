@@ -255,8 +255,8 @@ again. So the design works when a message arrives twice, late, in the wrong orde
 
 | Worst case | What we do |
 |---|---|
-| **Twice** | The payment row is locked first, then its current status decides. A message that would change nothing gets 200 |
-| **Twice at the same moment** | The second one waits for the lock, then sees the new status |
+| **Twice** | The payment's current status decides, read after the locks below. A message that would change nothing gets 200 |
+| **Twice at the same moment** | The second one waits for the locks, then sees the new status |
 | **Same order paid twice** | The second PayHere payment id gets its own row as `REFUND_DUE` |
 | **Late** | A success after the booking was cancelled, expired or moved is refunded (F22). It never confirms anything |
 | **"Failed" or "pending" after "success"** | Ignored. Only the allowed moves in section 3 are possible |
@@ -264,6 +264,10 @@ again. So the design works when a message arrives twice, late, in the wrong orde
 | **"Chargeback" before "success"** | The payment becomes `DISPUTED` and confirms nothing. A success that comes later changes nothing either |
 | **Never** | We ask PayHere ourselves (below) |
 | **We crash while handling it** | The transaction rolls back and we don't answer 200. If PayHere doesn't send it again, asking them finds it |
+
+**Lock order.** The same as everywhere else (section 6): the vendor, then the booking, then the payment. We first find
+the payment by `order_id` without a lock, only to know its booking and vendor. After taking the locks we read the
+payment again, and only that status counts.
 
 **Asking PayHere ourselves.** A job uses the Retrieval API to search by `order_id`:
 
@@ -596,7 +600,8 @@ refundable, because that is closest to the old rules (G1).
 
 - Normal: an admin can release from the day after `booking.wedding_date`.
 - Early: only in the last 7 days before the wedding, for vendors registered for more than 3 months with at least
-  5 successful bookings.
+  5 bookings that are `COMPLETED` and have no complaints. Other bookings don't count. Support tickets aren't linked
+  to a booking today (F26), so the admin checks the complaints.
 - Not possible for refundable fees (G2).
 - Never while the payment is `DISPUTED` or has a release hold.
 - Every release first asks PayHere if the payment is still fine (section 5).
