@@ -30,6 +30,7 @@ import com.startmywedding.modules.gallery.entity.GalleryPostVersion;
 import com.startmywedding.modules.gallery.entity.GalleryVersionStatus;
 import com.startmywedding.modules.gallery.entity.WeddingStyle;
 import com.startmywedding.modules.gallery.event.GalleryPhotosDeletedEvent;
+import com.startmywedding.modules.gallery.mapper.GalleryMapper;
 import com.startmywedding.modules.gallery.repository.GalleryPhotoRepository;
 import com.startmywedding.modules.gallery.repository.GalleryPostRepository;
 import com.startmywedding.modules.gallery.repository.GalleryPostVersionRepository;
@@ -215,21 +216,11 @@ public class CoupleGalleryService {
         return photos.values().stream()
                 .filter(photo -> !used.contains(photo.getId()))
                 .sorted(Comparator.comparing(GalleryPhoto::getId))
-                .map(this::toPhoto)
+                .map(photo -> GalleryMapper.toPhoto(photo, fileStorageService))
                 .toList();
     }
 
-    private GalleryPhotoResponse toPhoto(GalleryPhoto photo) {
-        return new GalleryPhotoResponse(photo.getId(), fileStorageService.getUrl(photo.getStorageKey()));
-    }
-
     private CoupleGalleryPostResponse.Version toVersion(GalleryPostVersion version, Map<Long, GalleryPhoto> photos) {
-        return new CoupleGalleryPostResponse.Version(version.getId(), version.getStatus(), version.getBrideName(),
-                version.getGroomName(), version.getWeddingDate(), version.getDistrict(), version.getStyle(),
-                version.getStory(),
-                version.getPhotoIds().stream()
-                        .map(id -> toPhoto(photos.get(id)))
-                        .toList(),
-                version.getCreatedAt(), version.getRejectReason());
+        return GalleryMapper.toVersion(version, photos, fileStorageService);
     }
 }

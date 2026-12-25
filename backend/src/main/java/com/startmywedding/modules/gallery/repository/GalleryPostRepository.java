@@ -30,6 +30,11 @@ public interface GalleryPostRepository extends JpaRepository<GalleryPost, Long> 
     @Query("select p from GalleryPost p where p.coupleUserId = :coupleUserId")
     Optional<GalleryPost> findByCoupleUserIdForUpdate(@Param("coupleUserId") Long coupleUserId);
 
+    // The same lock for an admin's review
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select p from GalleryPost p where p.id = :id")
+    Optional<GalleryPost> findByIdForUpdate(@Param("id") Long id);
+
     // The database deletes its versions and photo rows too (ON DELETE CASCADE)
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("delete from GalleryPost p where p.id = :id")
