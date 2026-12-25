@@ -12,6 +12,7 @@ import org.springframework.data.support.PageableExecutionUtils;
 
 import com.startmywedding.modules.forum.document.ForumCategory;
 import com.startmywedding.modules.forum.document.ForumPost;
+import com.startmywedding.modules.forum.document.ForumPostVisibility;
 
 // Spring finds this by its name (repository name + Impl) and adds it to ForumPostRepository
 public class ForumPostRepositoryImpl implements ForumPostRepositoryCustom {
@@ -23,10 +24,17 @@ public class ForumPostRepositoryImpl implements ForumPostRepositoryCustom {
     }
 
     @Override
-    public Page<ForumPost> search(ForumCategory category, String search, Pageable pageable) {
+    public Page<ForumPost> search(ForumCategory category, String search, ForumPostVisibility visibility,
+            Pageable pageable) {
         Query query = new Query();
         if (category != null) {
             query.addCriteria(Criteria.where("category").is(category));
+        }
+        // "is null" also matches older posts that don't have the field
+        if (visibility == ForumPostVisibility.VISIBLE) {
+            query.addCriteria(Criteria.where("hiddenAt").is(null));
+        } else if (visibility == ForumPostVisibility.HIDDEN) {
+            query.addCriteria(Criteria.where("hiddenAt").ne(null));
         }
         if (search != null && !search.isBlank()) {
             // Pattern.quote makes every character literal, so user text can't act as a regex

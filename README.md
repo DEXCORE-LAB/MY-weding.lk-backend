@@ -111,10 +111,11 @@ message text (messages may change). The key is left out when there is no code.
 | POST `/api/v1/vendor-applications` | 409 | `VENDOR_APPLICATION_NOT_ALLOWED` | the vendor already has a profile that is pending, approved or suspended |
 | POST `/api/v1/admin/vendor-applications/{id}/approve`, `/reject` | 409 | `APPLICATION_ALREADY_REVIEWED` | already approved or rejected, or another admin was first; reload the application |
 | POST `/api/v1/admin/vendor-applications/{id}/approve`, `/reject` | 409 | `VENDOR_STATUS_CONFLICT` | the vendor or the account isn't waiting for a review (bad data); nothing is changed |
-| Any `/api/v1/vendor/packages` or `/api/v1/vendor/bookings` endpoint | 403 | `VENDOR_NOT_APPROVED` | the vendor isn't approved (e.g. suspended) or has no vendor profile |
+| Any `/api/v1/vendor/packages`, `/api/v1/vendor/bookings` or `/api/v1/vendor/portfolio` endpoint | 403 | `VENDOR_NOT_APPROVED` | the vendor isn't approved (e.g. suspended) or has no vendor profile |
 | POST `/api/v1/vendor/packages` | 400 | `PACKAGE_LIMIT_REACHED` | already at the limit of public packages (drafts and unpublished count) |
 | PUT `/api/v1/vendor/packages/{id}` | 400 | `PACKAGE_EDIT_LIMIT_REACHED` | already edited 2 times this calendar month (Asia/Colombo) |
 | PUT, DELETE `/api/v1/vendor/packages/{id}` | 400 | `PACKAGE_LOCKED` | the package has a confirmed booking |
+| POST `/api/v1/vendor/portfolio` | 400 | `PORTFOLIO_LIMIT_REACHED` | the vendor already has 12 portfolio photos; delete one first |
 | Any upload (incl. POST `/api/v1/vendor-applications`) | 413 | `FILE_TOO_LARGE` | file over the size limit (10 MB per file, 12 MB per request) |
 | POST `/api/v1/couple/bookings` | 400 | `WEDDING_DATE_REQUIRED` | the couple hasn't saved a wedding date |
 | POST `/api/v1/couple/bookings` | 400 | `WEDDING_DATE_PASSED` | the wedding date is before today (Sri Lanka date) |
@@ -132,6 +133,8 @@ message text (messages may change). The key is left out when there is no code.
 | POST `/api/v1/couple/gallery/photos` | 409 | `GALLERY_PHOTO_LIMIT` | the couple already has 20 stored photos, unused ones included |
 | DELETE `/api/v1/couple/gallery/photos/{id}` | 409 | `GALLERY_PHOTO_IN_USE` | the photo is part of the post |
 | POST `/api/v1/admin/gallery/submissions/{id}/approve`, `/reject` | 409 | `GALLERY_ALREADY_REVIEWED` | already approved or rejected, or another admin was first; reload the submission |
+| POST `/api/v1/admin/forum/posts/{id}/hide` | 409 | `FORUM_POST_ALREADY_HIDDEN` | another admin hid it first; their reason is kept, reload the post |
+| POST `/api/v1/forum/posts/{id}/comments`, PUT/DELETE `/api/v1/forum/posts/{id}/vote`, PUT `/api/v1/forum/comments/{id}` | 409 | `FORUM_POST_HIDDEN` | the author's own post is hidden by an admin (everyone else gets 404) |
 
 Other errors (e.g. 409 "Email already registered", 403 "Account is disabled") have no `code`.
 Validation errors (400) have no `code` either: use `fieldErrors[].field`.
@@ -367,6 +370,35 @@ page (SMW-121). Works when the vendor has no packages yet.
   `VENDOR_NOT_APPROVED` when the vendor profile (`vendor.status`) isn't `APPROVED` or doesn't exist.
 - The category is returned even if an admin has since made it inactive (a vendor can't change category).
   Get its fields from `/api/v1/categories` by `code`; an inactive category isn't listed there.
+
+### Vendor portfolio (SMW-122)
+
+| Endpoint | Who | Answer |
+|---|---|---|
+| GET `/api/v1/vendors/{id}/portfolio` | anyone, no login | 200 `[{id, url, caption, createdAt}]`, `[]` without photos; 404 "Vendor not found" if the vendor isn't approved |
+| POST `/api/v1/vendor/portfolio` (multipart `file`, optional `caption`) | approved `VENDOR` | 201 `{id, url, caption, createdAt}` |
+| DELETE `/api/v1/vendor/portfolio/{id}` | approved `VENDOR` | 204; 404 "Photo not found" for an unknown id or another vendor's photo |
+
+```json
+[{"id": 7, "url": "http://localhost:8080/api/v1/dev-files/portfolio/3f2a....jpg",
+  "caption": "Kandy reception", "createdAt": "2026-12-25T06:30:00Z"}]
+```
+
+- The vendor's own list is the public GET with the id from GET `/api/v1/vendor/me`.
+- Order: `createdAt`, then `id` (oldest first), so it never changes. At most 12 photos; a 13th gives 400
+  `PORTFOLIO_LIMIT_REACHED`. The count is checked again under a lock on the vendor row, so two uploads at
+  the same moment can't pass 12.
+- `file`: JPEG, PNG or WebP, checked by its content (not the name), up to 5 MB, else 400 with the storage's
+  message. Over 10 MB: 413 `FILE_TOO_LARGE`. A missing file gives 400 "File is empty".
+- `caption`: trimmed, up to 100 characters (else 400 "Validation failed" with `fieldErrors[caption]`). Blank or
+  missing is saved as `null`.
+- Errors come in this order: 403 `VENDOR_NOT_APPROVED`, the 12-photo limit, the caption, then the file. Nothing
+  is stored before those checks pass.
+- `url` expires (60 minutes on S3); never store it, read the list again. Only the storage key is saved.
+- Files: stored in `portfolio/` before the row is saved. If the save fails or the limit is reached under the lock,
+  the stored file is deleted again. On delete, the row goes first and the file only after the commit; if the file
+  delete fails, the photo is still gone and the log line has only the photo id (the file stays as an orphan).
+- 401 without a valid token and 403 (no `code`) for another role on POST and DELETE.
 
 ### Packages (SMW-109)
 

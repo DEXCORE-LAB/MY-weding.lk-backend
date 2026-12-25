@@ -1,5 +1,7 @@
 package com.startmywedding.modules.forum.document;
 
+import java.time.Instant;
+
 import org.springframework.data.mongodb.core.index.CompoundIndex;
 import org.springframework.data.mongodb.core.index.CompoundIndexes;
 import org.springframework.data.mongodb.core.mapping.Document;
@@ -42,4 +44,15 @@ public class ForumPost extends BaseDocument {
 
     // Upvotes minus downvotes
     private int voteScore;
+
+    // Hidden by an admin (SMW-140). Null = visible, also for older posts without these fields
+    private Instant hiddenAt;
+    // The admin's MySQL user id
+    private Long hiddenById;
+    // For admins only, never sent to the author
+    private String hiddenReason;
+
+    public boolean isHidden() {
+        return hiddenAt != null;
+    }
 }
