@@ -244,6 +244,16 @@ class PrivatePackageApiIntegrationTest {
         assertThat(data.bookingCount(otherCouple)).isZero();
     }
 
+    @Test
+    void anotherCoupleBookingAnUnpublishedPrivatePackageGets404() throws Exception {
+        jdbc.update("UPDATE vendor_package SET status = 'UNPUBLISHED' WHERE id = ?", privatePkg);
+
+        request(otherCoupleToken, data.task(otherCouple, "PHOTOGRAPHER"), privatePkg)
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.message").value("Package not found"));
+        assertThat(data.bookingCount(otherCouple)).isZero();
+    }
+
     // ---- LP test 3: unpublished is hidden from its own couple too ----
 
     @Test

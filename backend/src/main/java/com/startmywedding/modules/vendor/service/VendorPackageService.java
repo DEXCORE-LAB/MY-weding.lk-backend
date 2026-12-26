@@ -93,9 +93,15 @@ public class VendorPackageService {
         List<VendorPackage> packages = packageRepository.findAllOwned(vendor.getId());
         Map<Long, List<PackageAttributeValue>> values = valuesByPackage(packages.stream().map(VendorPackage::getId)
                 .toList());
+        // One query for all couples of the private packages
+        Map<Long, CoupleNames> names = userService.findCoupleNamesByIds(packages.stream()
+                .filter(VendorPackageService::isForACouple)
+                .map(VendorPackage::getCustomForCoupleId)
+                .distinct()
+                .toList());
         return packages.stream()
                 .map(p -> PackageMapper.toVendorPackage(p, values.getOrDefault(p.getId(), List.of()), editsLeft(p),
-                        coupleNames(p)))
+                        isForACouple(p) ? names.get(p.getCustomForCoupleId()) : null))
                 .toList();
     }
 
@@ -274,10 +280,14 @@ public class VendorPackageService {
 
     // SMW-134: the couple of a private package; null for public ones and for a couple whose account is gone
     private CoupleNames coupleNames(VendorPackage pkg) {
-        if (pkg.getVisibility() != PackageVisibility.PRIVATE || pkg.getCustomForCoupleId() == null) {
+        if (!isForACouple(pkg)) {
             return null;
         }
         return userService.findCoupleNames(pkg.getCustomForCoupleId()).orElse(null);
+    }
+
+    private static boolean isForACouple(VendorPackage pkg) {
+        return pkg.getVisibility() == PackageVisibility.PRIVATE && pkg.getCustomForCoupleId() != null;
     }
 
     private Map<Long, List<PackageAttributeValue>> valuesByPackage(List<Long> packageIds) {

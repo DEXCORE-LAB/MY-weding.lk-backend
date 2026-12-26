@@ -516,8 +516,8 @@ Both answer with a list of this shape (a couple without private packages gets `[
 - Everyone gets the Free limit of 3. It comes from the `PackagePlanLimit` port, and its only adapter,
   `FreePlanPackageLimit`, always returns 3. The subscription module must replace that adapter.
 - Until messaging exists, a vendor can only make a private package for a couple who sent them a booking
-  request (LP, SMW-134). Private packages made before that rule can still be edited.
-- `base_package_id` stays empty (LP, SMW-134: a private copy only fills in the form) and reordering isn't
+  request (SMW-134). Private packages made before that rule can still be edited.
+- `base_package_id` stays empty (SMW-134: a private copy only fills in the form) and reordering isn't
   built. New packages go last.
 - Nothing locks a package yet; the booking module will.
 - On public paths an expired or invalid token counts as no token, so compare returns 404 for a couple's

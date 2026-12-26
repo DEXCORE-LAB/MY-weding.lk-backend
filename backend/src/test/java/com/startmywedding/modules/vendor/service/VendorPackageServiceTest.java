@@ -244,6 +244,27 @@ class VendorPackageServiceTest {
     }
 
     @Test
+    void listShowsTheRightNamesForTwoCouples() {
+        Vendor vendor = saveVendor(VendorStatus.APPROVED);
+        Long first = insertUser("COUPLE");
+        Long second = insertUser("COUPLE");
+        entityManager.createNativeQuery("update users set bride_name = 'Nadee', groom_name = 'Kasun' where id = ?1")
+                .setParameter(1, first).executeUpdate();
+        entityManager.createNativeQuery("update users set bride_name = 'Dilini', groom_name = 'Ruwan' where id = ?1")
+                .setParameter(1, second).executeUpdate();
+        VendorPackage forFirst = savePackage(vendor, PackageVisibility.PRIVATE, first, PackageStatus.PUBLISHED);
+        VendorPackage forSecond = savePackage(vendor, PackageVisibility.PRIVATE, second, PackageStatus.PUBLISHED);
+        clear();
+
+        List<VendorPackageResponse> list = service.list(vendor.getUserId());
+
+        assertThat(list).filteredOn(p -> p.id().equals(forFirst.getId())).singleElement()
+                .satisfies(p -> assertThat(p.coupleNames()).isEqualTo(new CoupleNames("Nadee", "Kasun")));
+        assertThat(list).filteredOn(p -> p.id().equals(forSecond.getId())).singleElement()
+                .satisfies(p -> assertThat(p.coupleNames()).isEqualTo(new CoupleNames("Dilini", "Ruwan")));
+    }
+
+    @Test
     void unknownCoupleAndNotAnActiveCoupleGetTheSameMessage() {
         Vendor vendor = saveVendor(VendorStatus.APPROVED);
         Long vendorUser = insertUser("VENDOR");
