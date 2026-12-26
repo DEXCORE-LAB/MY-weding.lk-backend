@@ -69,4 +69,17 @@ public interface BookingRepository extends JpaRepository<Booking, Long> {
                                com.startmywedding.modules.booking.entity.BookingStatus.CONFIRMED)
             """)
     boolean existsActiveForPackage(@Param("coupleUserId") Long coupleUserId, @Param("packageId") Long packageId);
+
+    // SMW-134: did this couple ever send this vendor a request, in any status
+    boolean existsByVendorIdAndCoupleUserId(Long vendorId, Long coupleUserId);
+
+    // SMW-134: each couple's latest request to this vendor (one row per couple), newest first
+    @Query("""
+            select b from Booking b
+            where b.vendorId = :vendorId
+              and b.id = (select max(b2.id) from Booking b2
+                          where b2.vendorId = :vendorId and b2.coupleUserId = b.coupleUserId)
+            order by b.createdAt desc, b.id desc
+            """)
+    List<Booking> findLatestPerCoupleForVendor(@Param("vendorId") Long vendorId);
 }

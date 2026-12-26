@@ -5,6 +5,8 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Collection;
 import java.util.EnumSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import org.slf4j.Logger;
@@ -19,6 +21,7 @@ import com.startmywedding.common.exception.BadRequestException;
 import com.startmywedding.common.exception.DuplicateResourceException;
 import com.startmywedding.common.exception.ResourceNotFoundException;
 import com.startmywedding.common.response.PageResponse;
+import com.startmywedding.modules.booking.dto.response.BookingCoupleResponse;
 import com.startmywedding.modules.booking.dto.response.VendorBookingResponse;
 import com.startmywedding.modules.booking.entity.Booking;
 import com.startmywedding.modules.booking.entity.BookingParty;
@@ -27,6 +30,7 @@ import com.startmywedding.modules.booking.mapper.BookingMapper;
 import com.startmywedding.modules.booking.repository.BookingRepository;
 import com.startmywedding.modules.task.service.TaskService;
 import com.startmywedding.modules.task.service.WeddingDetailsService;
+import com.startmywedding.modules.user.dto.CoupleNames;
 import com.startmywedding.modules.user.service.UserService;
 import com.startmywedding.modules.vendor.service.VendorQueryService;
 
@@ -76,6 +80,21 @@ public class VendorBookingService {
                 ? bookingRepository.findForVendor(vendorId, pageable)
                 : bookingRepository.findForVendorByStatuses(vendorId, statuses, pageable);
         return PageResponse.from(found.map(this::toResponse));
+    }
+
+    // SMW-134: couples who sent this vendor a request (any status), once each, with their latest wedding date
+    @Transactional(readOnly = true)
+    public List<BookingCoupleResponse> listCouples(Long vendorUserId) {
+        Long vendorId = vendorQueryService.getApprovedVendorId(vendorUserId);
+        List<Booking> latest = bookingRepository.findLatestPerCoupleForVendor(vendorId);
+        // One query for all couples' names
+        Map<Long, CoupleNames> names = userService.findCoupleNamesByIds(latest.stream()
+                .map(Booking::getCoupleUserId)
+                .toList());
+        return latest.stream()
+                .map(booking -> new BookingCoupleResponse(booking.getCoupleUserId(),
+                        names.get(booking.getCoupleUserId()), booking.getWeddingDate()))
+                .toList();
     }
 
     @Transactional(readOnly = true)

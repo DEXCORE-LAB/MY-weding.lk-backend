@@ -2,6 +2,7 @@ package com.startmywedding.modules.vendor.mapper;
 
 import java.util.List;
 
+import com.startmywedding.modules.user.dto.CoupleNames;
 import com.startmywedding.modules.vendor.dto.response.PackageAttributeResponse;
 import com.startmywedding.modules.vendor.dto.response.PackageWithVendorResponse;
 import com.startmywedding.modules.vendor.dto.response.VendorPackageResponse;
@@ -30,10 +31,12 @@ public final class PackageMapper {
                 .toList();
     }
 
+    // coupleNames only for private packages (SMW-134), else null
     public static VendorPackageResponse toVendorPackage(VendorPackage pkg, List<PackageAttributeValue> values,
-            Integer editsLeftThisMonth) {
+            Integer editsLeftThisMonth, CoupleNames coupleNames) {
         return new VendorPackageResponse(pkg.getId(), pkg.getName(), pkg.getDescription(), pkg.getPrice(),
-                pkg.getAdvancePercent(), pkg.getVisibility(), pkg.getCustomForCoupleId(), pkg.getStatus(),
+                pkg.getAdvancePercent(), pkg.getVisibility(), pkg.getCustomForCoupleId(), coupleNames,
+                pkg.getStatus(),
                 pkg.isLocked(), pkg.getDisplayOrder(), editsLeftThisMonth, toAttributes(values),
                 pkg.getCreatedAt(), pkg.getUpdatedAt());
     }

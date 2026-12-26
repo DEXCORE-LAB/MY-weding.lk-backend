@@ -185,6 +185,17 @@ public class UserService {
                 .map(user -> new CoupleNames(user.getBrideName(), user.getGroomName()));
     }
 
+    // Couple names for a list of users in one query, by user id (SMW-134). Unknown ids are left out.
+    @Transactional(readOnly = true)
+    public Map<Long, CoupleNames> findCoupleNamesByIds(Collection<Long> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return Map.of();
+        }
+        return userRepository.findAllById(ids).stream()
+                .collect(Collectors.toMap(User::getId,
+                        user -> new CoupleNames(user.getBrideName(), user.getGroomName())));
+    }
+
     // Names and roles for a list of users in one query, by user id (SMW-138). Unknown ids are left out.
     @Transactional(readOnly = true)
     public Map<Long, UserSummary> findSummaries(Collection<Long> ids) {

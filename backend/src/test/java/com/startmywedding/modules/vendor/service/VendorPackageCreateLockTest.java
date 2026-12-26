@@ -40,6 +40,7 @@ import org.testcontainers.mysql.MySQLContainer;
 
 import com.startmywedding.common.config.JpaConfig;
 import com.startmywedding.common.exception.BadRequestException;
+import com.startmywedding.modules.booking.service.BookingCouplesAdapter;
 import com.startmywedding.modules.user.service.UserService;
 import com.startmywedding.modules.vendor.dto.request.PackageCreateRequest;
 import com.startmywedding.modules.vendor.dto.response.VendorPackageResponse;
@@ -53,7 +54,7 @@ import com.startmywedding.modules.vendor.service.adapter.FreePlanPackageLimit;
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @ImportAutoConfiguration(ValidationAutoConfiguration.class)
 @Import({ JpaConfig.class, VendorPackageService.class, PackageAttributeValidator.class, FreePlanPackageLimit.class,
-        UserService.class, VendorPackageCreateLockTest.Beans.class })
+        UserService.class, BookingCouplesAdapter.class, VendorPackageCreateLockTest.Beans.class })
 @Testcontainers(disabledWithoutDocker = true)
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class VendorPackageCreateLockTest {

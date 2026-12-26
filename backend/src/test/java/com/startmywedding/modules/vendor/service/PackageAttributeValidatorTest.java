@@ -51,6 +51,10 @@ class PackageAttributeValidatorTest {
     private static final Long COUPLE = 50L;
     private static final Long VENDOR_USER = 51L;
     private static final Long INACTIVE_COUPLE = 52L;
+    // SMW-134: an active couple who never sent our vendor a request
+    private static final Long STRANGER_COUPLE = 53L;
+    private static final Long VENDOR = 7L;
+    private static final Long OTHER_VENDOR = 8L;
 
     // Photographer-like fields, deliberately not in display order in the list
     private static final CategoryAttribute HOURS = attribute("coverage_hours", AttributeDataType.INTEGER, true, 1);
@@ -60,6 +64,7 @@ class PackageAttributeValidatorTest {
     private static final List<CategoryAttribute> FIELDS = List.of(HOURS, RATE, ALBUM, NOTES);
 
     private final UserService userService = mock(UserService.class);
+    private final VendorCouples vendorCouples = mock(VendorCouples.class);
     private ValidatorFactory factory;
     private PackageAttributeValidator packageValidator;
 
@@ -70,6 +75,12 @@ class PackageAttributeValidatorTest {
         when(userService.findAccountById(VENDOR_USER)).thenReturn(Optional.of(account(VENDOR_USER, Role.VENDOR, true)));
         when(userService.findAccountById(INACTIVE_COUPLE))
                 .thenReturn(Optional.of(account(INACTIVE_COUPLE, Role.COUPLE, false)));
+        when(userService.findAccountById(STRANGER_COUPLE))
+                .thenReturn(Optional.of(account(STRANGER_COUPLE, Role.COUPLE, true)));
+        // Everyone but the stranger sent our vendor a request, so the account checks are tested on their own
+        for (Long userId : List.of(COUPLE, VENDOR_USER, INACTIVE_COUPLE, 999L)) {
+            when(vendorCouples.hasRequested(VENDOR, userId)).thenReturn(true);
+        }
 
         // Hands our validator the mocked UserService, like Spring injects the real one; English messages everywhere
         var configuration = Validation.byProvider(HibernateValidator.class).configure().defaultLocale(Locale.ENGLISH);
@@ -79,7 +90,7 @@ class PackageAttributeValidatorTest {
             @SuppressWarnings("unchecked")
             public <T extends ConstraintValidator<?, ?>> T getInstance(Class<T> key) {
                 if (key == ValidPackageValidator.class) {
-                    return (T) new ValidPackageValidator(userService);
+                    return (T) new ValidPackageValidator(userService, vendorCouples);
                 }
                 return defaults.getInstance(key);
             }
@@ -107,7 +118,7 @@ class PackageAttributeValidatorTest {
         values.put("coverage_hours", " 8 ");
 
         List<PackageAttributeInput> inputs = packageValidator.validate(create(PackageVisibility.PUBLIC, null, values),
-                FIELDS);
+                FIELDS, VENDOR);
 
         assertThat(inputs).extracting(i -> i.attribute().getAttrKey(), PackageAttributeInput::value)
                 .containsExactly(
@@ -120,7 +131,7 @@ class PackageAttributeValidatorTest {
     @Test
     void validPrivatePackageForAnActiveCouple() {
         assertThat(packageValidator.validate(create(PackageVisibility.PRIVATE, COUPLE, Map.of("coverage_hours", "6")),
-                FIELDS)).hasSize(1);
+                FIELDS, VENDOR)).hasSize(1);
     }
 
     @Test
@@ -128,14 +139,14 @@ class PackageAttributeValidatorTest {
         PackageUpdateRequest update = new PackageUpdateRequest("Gold", null, new BigDecimal("75000.50"), 20,
                 Map.of("coverage_hours", "10", "extra_hour_rate", "2500.5"));
 
-        assertThat(packageValidator.validate(update, FIELDS)).extracting(PackageAttributeInput::value)
+        assertThat(packageValidator.validate(update, FIELDS, VENDOR)).extracting(PackageAttributeInput::value)
                 .containsExactly("10", "2500.5");
     }
 
     @Test
     void noAttributesIsFineWhenNothingIsRequired() {
-        assertThat(packageValidator.validate(create(PackageVisibility.PUBLIC, null, null), List.of(RATE, NOTES)))
-                .isEmpty();
+        assertThat(packageValidator.validate(create(PackageVisibility.PUBLIC, null, null), List.of(RATE, NOTES),
+                VENDOR)).isEmpty();
     }
 
     // ---- plain fields ----
@@ -166,9 +177,9 @@ class PackageAttributeValidatorTest {
     @Test
     void priceOfOneCentAndAdvanceLimitsAreValid() {
         assertThat(packageValidator.validate(new PackageUpdateRequest("Gold", null, new BigDecimal("0.01"), 10,
-                Map.of("coverage_hours", "8")), FIELDS)).hasSize(1);
+                Map.of("coverage_hours", "8")), FIELDS, VENDOR)).hasSize(1);
         assertThat(packageValidator.validate(new PackageUpdateRequest("Gold", null, new BigDecimal("9999999999.99"),
-                20, Map.of("coverage_hours", "8")), FIELDS)).hasSize(1);
+                20, Map.of("coverage_hours", "8")), FIELDS, VENDOR)).hasSize(1);
     }
 
     // ---- couple ----
@@ -191,6 +202,30 @@ class PackageAttributeValidatorTest {
         // unknown user, a vendor, an inactive couple: all the same answer
         assertThat(errors(create(PackageVisibility.PRIVATE, userId, Map.of("coverage_hours", "8"))))
                 .containsExactly(Map.entry("coupleUserId", ValidPackageValidator.UNKNOWN_COUPLE));
+    }
+
+    @Test
+    void privatePackageNeedsACoupleWhoSentThisVendorARequest() {
+        // SMW-134: an active couple, but never asked this vendor: same answer as an unknown id
+        assertThat(errors(create(PackageVisibility.PRIVATE, STRANGER_COUPLE, Map.of("coverage_hours", "8"))))
+                .containsExactly(Map.entry("coupleUserId", ValidPackageValidator.UNKNOWN_COUPLE));
+    }
+
+    @Test
+    void aRequestToAnotherVendorDoesntCount() {
+        ConstraintViolationException ex = catchThrowableOfType(ConstraintViolationException.class,
+                () -> packageValidator.validate(create(PackageVisibility.PRIVATE, COUPLE,
+                        Map.of("coverage_hours", "8")), FIELDS, OTHER_VENDOR));
+        assertThat(ex).isNotNull();
+        verify(vendorCouples).hasRequested(OTHER_VENDOR, COUPLE);
+    }
+
+    @Test
+    void updateNeverAsksAboutTheCouple() {
+        // SMW-134: a private package made before this rule can still be edited
+        packageValidator.validate(new PackageUpdateRequest("Gold", null, new BigDecimal("75000"), 15,
+                Map.of("coverage_hours", "8")), FIELDS, VENDOR);
+        verify(vendorCouples, never()).hasRequested(anyLong(), anyLong());
     }
 
     // ---- category fields ----
@@ -231,7 +266,7 @@ class PackageAttributeValidatorTest {
     @ValueSource(strings = { "0", "8", "123456789" })
     void integerFieldAcceptsWholeNumbers(String value) {
         assertThat(packageValidator.validate(create(PackageVisibility.PUBLIC, null, Map.of("coverage_hours", value)),
-                FIELDS)).hasSize(1);
+                FIELDS, VENDOR)).hasSize(1);
     }
 
     @ParameterizedTest
@@ -246,7 +281,7 @@ class PackageAttributeValidatorTest {
     @ValueSource(strings = { "0", "12.5", "2500.75" })
     void decimalFieldAcceptsNumbers(String value) {
         assertThat(packageValidator.validate(create(PackageVisibility.PUBLIC, null,
-                Map.of("coverage_hours", "8", "extra_hour_rate", value)), FIELDS)).hasSize(2);
+                Map.of("coverage_hours", "8", "extra_hour_rate", value)), FIELDS, VENDOR)).hasSize(2);
     }
 
     @ParameterizedTest
@@ -262,7 +297,7 @@ class PackageAttributeValidatorTest {
                 Map.of("coverage_hours", "8", "notes", "x".repeat(256)))))
                 .containsExactly(Map.entry("attributes.notes", ValidPackageValidator.TEXT_TOO_LONG));
         assertThat(packageValidator.validate(create(PackageVisibility.PUBLIC, null,
-                Map.of("coverage_hours", "8", "notes", "x".repeat(255))), FIELDS)).hasSize(2);
+                Map.of("coverage_hours", "8", "notes", "x".repeat(255))), FIELDS, VENDOR)).hasSize(2);
     }
 
     // ---- everything at once, through the real handler ----
@@ -291,7 +326,7 @@ class PackageAttributeValidatorTest {
 
     private ResponseEntity<ErrorResponse> handle(PackageFields data) {
         ConstraintViolationException ex = catchThrowableOfType(ConstraintViolationException.class,
-                () -> packageValidator.validate(data, FIELDS));
+                () -> packageValidator.validate(data, FIELDS, VENDOR));
         assertThat(ex).as("expected validation errors").isNotNull();
         MockHttpServletRequest http = new MockHttpServletRequest("POST", "/api/v1/vendor/packages");
         return new GlobalExceptionHandler().handleConstraintViolation(ex, http);

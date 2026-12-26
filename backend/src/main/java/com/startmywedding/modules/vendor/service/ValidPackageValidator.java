@@ -33,9 +33,11 @@ public class ValidPackageValidator implements ConstraintValidator<ValidPackage, 
     private static final Pattern DECIMAL = Pattern.compile("\\d{1,10}(\\.\\d{1,2})?");
 
     private final UserService userService;
+    private final VendorCouples vendorCouples;
 
-    public ValidPackageValidator(UserService userService) {
+    public ValidPackageValidator(UserService userService, VendorCouples vendorCouples) {
         this.userService = userService;
+        this.vendorCouples = vendorCouples;
     }
 
     @Override
@@ -47,13 +49,13 @@ public class ValidPackageValidator implements ConstraintValidator<ValidPackage, 
         boolean valid = true;
 
         if (submission.data() instanceof PackageCreateRequest create) {
-            valid &= checkCouple(create, context);
+            valid &= checkCouple(create, submission.vendorId(), context);
         }
         valid &= checkAttributes(submission.categoryAttributes(), submission.data().attributes(), context);
         return valid;
     }
 
-    private boolean checkCouple(PackageCreateRequest create, ConstraintValidatorContext context) {
+    private boolean checkCouple(PackageCreateRequest create, Long vendorId, ConstraintValidatorContext context) {
         Long couple = create.coupleUserId();
         if (create.visibility() == PackageVisibility.PUBLIC && couple != null) {
             return fail(context, "coupleUserId", COUPLE_NOT_ALLOWED);
@@ -62,7 +64,8 @@ public class ValidPackageValidator implements ConstraintValidator<ValidPackage, 
             if (couple == null) {
                 return fail(context, "coupleUserId", COUPLE_REQUIRED);
             }
-            if (!isActiveCouple(couple)) {
+            // SMW-134: also only a couple who sent this vendor a request; same answer, so ids can't be probed
+            if (!isActiveCouple(couple) || !vendorCouples.hasRequested(vendorId, couple)) {
                 return fail(context, "coupleUserId", UNKNOWN_COUPLE);
             }
         }
