@@ -33,6 +33,7 @@ import com.startmywedding.common.security.JwtService;
 import com.startmywedding.common.security.Role;
 import com.startmywedding.common.security.SecurityConfig;
 import com.startmywedding.common.security.SecurityErrorHandler;
+import com.startmywedding.modules.booking.service.BookingCouplesAdapter;
 import com.startmywedding.modules.user.service.UserService;
 import com.startmywedding.modules.vendor.entity.District;
 import com.startmywedding.modules.vendor.entity.PackageStatus;
@@ -54,7 +55,8 @@ import jakarta.persistence.EntityManager;
 @WebMvcTest(VendorPackageController.class)
 @AutoConfigureDataJpa
 @Import({ SecurityConfig.class, JwtService.class, SecurityErrorHandler.class, JpaConfig.class,
-        VendorPackageService.class, PackageAttributeValidator.class, FreePlanPackageLimit.class, UserService.class })
+        VendorPackageService.class, PackageAttributeValidator.class, FreePlanPackageLimit.class, UserService.class,
+        BookingCouplesAdapter.class })
 @TestPropertySource(properties = "jwt.secret=" + VendorApiIntegrationTest.TEST_SECRET)
 @Testcontainers(disabledWithoutDocker = true)
 @Transactional
@@ -218,13 +220,36 @@ class VendorPackageApiIntegrationTest {
     void createPrivatePackageForARealCouple() throws Exception {
         Vendor vendor = saveVendor(VendorStatus.APPROVED);
         Long couple = insertUser("COUPLE");
+        entityManager.createNativeQuery("update users set bride_name = 'Nadee', groom_name = 'Kasun' where id = ?1")
+                .setParameter(1, couple).executeUpdate();
+        insertBookingRequest(vendor, couple);
 
         mockMvc.perform(post(URL).header(HttpHeaders.AUTHORIZATION, token(vendor.getUserId(), Role.VENDOR))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(privateJson(couple)))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.visibility").value("PRIVATE"))
-                .andExpect(jsonPath("$.coupleUserId").value(couple));
+                .andExpect(jsonPath("$.coupleUserId").value(couple))
+                .andExpect(jsonPath("$.coupleNames.brideName").value("Nadee"))
+                .andExpect(jsonPath("$.coupleNames.groomName").value("Kasun"));
+    }
+
+    @Test
+    void privatePackageForACoupleWhoNeverSentARequestIsAFieldError() throws Exception {
+        // SMW-134: the existing 400 with fieldErrors, no code; nothing saved
+        Vendor vendor = saveVendor(VendorStatus.APPROVED);
+        Long couple = insertUser("COUPLE");
+
+        mockMvc.perform(post(URL).header(HttpHeaders.AUTHORIZATION, token(vendor.getUserId(), Role.VENDOR))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(privateJson(couple)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Validation failed"))
+                .andExpect(jsonPath("$.code").doesNotExist())
+                .andExpect(jsonPath("$.fieldErrors", hasSize(1)))
+                .andExpect(jsonPath("$.fieldErrors[0].field").value("coupleUserId"))
+                .andExpect(jsonPath("$.fieldErrors[0].message").value("Unknown couple"));
+        assertNoPackages(vendor);
     }
 
     @Test
@@ -373,6 +398,22 @@ class VendorPackageApiIntegrationTest {
                 .setParameter(1, role)
                 .executeUpdate();
         return ((Number) entityManager.createNativeQuery("select last_insert_id()").getSingleResult()).longValue();
+    }
+
+    // Plain SQL booking row (the booking module's table), on a new public package of this vendor
+    private void insertBookingRequest(Vendor vendor, Long couple) {
+        VendorPackage pkg = savePackage(vendor, PackageVisibility.PUBLIC, null, PackageStatus.PUBLISHED);
+        entityManager.createNativeQuery("""
+                insert into booking (couple_user_id, package_id, vendor_id, status, package_name, price,
+                    booking_fee_percent, booking_fee, vendor_business_name, category_code, wedding_date,
+                    created_at, updated_at)
+                values (?1, ?2, ?3, 'PENDING', 'Package', 50000, 15, 7500, 'Test Vendor', 'PHOTOGRAPHER',
+                    '2027-03-20', now(6), now(6))
+                """)
+                .setParameter(1, couple)
+                .setParameter(2, pkg.getId())
+                .setParameter(3, vendor.getId())
+                .executeUpdate();
     }
 
     private Vendor saveVendor(VendorStatus status) {

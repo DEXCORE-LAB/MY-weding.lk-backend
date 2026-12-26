@@ -18,6 +18,8 @@ import org.springframework.transaction.annotation.Transactional;
 import com.startmywedding.common.exception.BadRequestException;
 import com.startmywedding.common.exception.ForbiddenException;
 import com.startmywedding.common.exception.ResourceNotFoundException;
+import com.startmywedding.modules.user.dto.CoupleNames;
+import com.startmywedding.modules.user.service.UserService;
 import com.startmywedding.modules.vendor.dto.request.PackageCreateRequest;
 import com.startmywedding.modules.vendor.dto.request.PackageFields;
 import com.startmywedding.modules.vendor.dto.request.PackageUpdateRequest;
@@ -57,22 +59,23 @@ public class VendorPackageService {
     private final CategoryAttributeRepository attributeRepository;
     private final PackageAttributeValidator packageValidator;
     private final PackagePlanLimit planLimit;
+    private final UserService userService;
     private final Clock clock;
 
     @Autowired
     public VendorPackageService(VendorRepository vendorRepository, VendorPackageRepository packageRepository,
             PackageAttributeValueRepository valueRepository, PackageEditRepository editRepository,
             CategoryAttributeRepository attributeRepository, PackageAttributeValidator packageValidator,
-            PackagePlanLimit planLimit) {
+            PackagePlanLimit planLimit, UserService userService) {
         this(vendorRepository, packageRepository, valueRepository, editRepository, attributeRepository,
-                packageValidator, planLimit, Clock.system(MONTH_ZONE));
+                packageValidator, planLimit, userService, Clock.system(MONTH_ZONE));
     }
 
     // Tests pass a fixed clock to check the month window
     VendorPackageService(VendorRepository vendorRepository, VendorPackageRepository packageRepository,
             PackageAttributeValueRepository valueRepository, PackageEditRepository editRepository,
             CategoryAttributeRepository attributeRepository, PackageAttributeValidator packageValidator,
-            PackagePlanLimit planLimit, Clock clock) {
+            PackagePlanLimit planLimit, UserService userService, Clock clock) {
         this.vendorRepository = vendorRepository;
         this.packageRepository = packageRepository;
         this.valueRepository = valueRepository;
@@ -80,6 +83,7 @@ public class VendorPackageService {
         this.attributeRepository = attributeRepository;
         this.packageValidator = packageValidator;
         this.planLimit = planLimit;
+        this.userService = userService;
         this.clock = clock;
     }
 
@@ -90,7 +94,8 @@ public class VendorPackageService {
         Map<Long, List<PackageAttributeValue>> values = valuesByPackage(packages.stream().map(VendorPackage::getId)
                 .toList());
         return packages.stream()
-                .map(p -> PackageMapper.toVendorPackage(p, values.getOrDefault(p.getId(), List.of()), editsLeft(p)))
+                .map(p -> PackageMapper.toVendorPackage(p, values.getOrDefault(p.getId(), List.of()), editsLeft(p),
+                        coupleNames(p)))
                 .toList();
     }
 
@@ -106,7 +111,8 @@ public class VendorPackageService {
                 .filter(v -> v.getStatus() == VendorStatus.APPROVED)
                 .orElseThrow(VendorPackageService::notApproved);
 
-        List<PackageAttributeInput> inputs = packageValidator.validate(request, categoryAttributes(vendor));
+        List<PackageAttributeInput> inputs = packageValidator.validate(request, categoryAttributes(vendor),
+                vendor.getId());
 
         if (request.visibility() == PackageVisibility.PUBLIC) {
             int limit = planLimit.maxPublicPackages(vendor.getId());
@@ -143,7 +149,8 @@ public class VendorPackageService {
                     PackageErrorCodes.PACKAGE_EDIT_LIMIT_REACHED);
         }
 
-        List<PackageAttributeInput> inputs = packageValidator.validate(request, categoryAttributes(vendor));
+        List<PackageAttributeInput> inputs = packageValidator.validate(request, categoryAttributes(vendor),
+                vendor.getId());
 
         applyFields(pkg, request);
         pkg = packageRepository.saveAndFlush(pkg);
@@ -262,7 +269,15 @@ public class VendorPackageService {
 
     private VendorPackageResponse toResponse(VendorPackage pkg) {
         List<PackageAttributeValue> values = valueRepository.findByPackageIds(List.of(pkg.getId()));
-        return PackageMapper.toVendorPackage(pkg, values, editsLeft(pkg));
+        return PackageMapper.toVendorPackage(pkg, values, editsLeft(pkg), coupleNames(pkg));
+    }
+
+    // SMW-134: the couple of a private package; null for public ones and for a couple whose account is gone
+    private CoupleNames coupleNames(VendorPackage pkg) {
+        if (pkg.getVisibility() != PackageVisibility.PRIVATE || pkg.getCustomForCoupleId() == null) {
+            return null;
+        }
+        return userService.findCoupleNames(pkg.getCustomForCoupleId()).orElse(null);
     }
 
     private Map<Long, List<PackageAttributeValue>> valuesByPackage(List<Long> packageIds) {

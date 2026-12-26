@@ -59,6 +59,15 @@ public class BookingTestData {
                 """, vendorId, PRICE);
     }
 
+    // SMW-134: private package for one couple, 10% booking fee; status PUBLISHED, UNPUBLISHED or DRAFT
+    public Long privatePackage(Long vendorId, Long couple, BigDecimal price, String status) {
+        return insert("""
+                INSERT INTO vendor_package (vendor_id, name, description, price, advance_percent, visibility,
+                                            custom_for_couple_id, status, created_at, updated_at)
+                VALUES (?, 'Just for you', 'Made for one couple', ?, 10, 'PRIVATE', ?, ?, now(6), now(6))
+                """, vendorId, price, couple, status);
+    }
+
     public Long task(Long couple, String categoryCode) {
         return insert("""
                 INSERT INTO task (couple_user_id, title, vendor_category_id, status, display_order, is_default,

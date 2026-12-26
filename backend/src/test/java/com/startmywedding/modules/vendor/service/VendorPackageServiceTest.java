@@ -15,6 +15,7 @@ import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
@@ -34,6 +35,8 @@ import com.startmywedding.common.config.JpaConfig;
 import com.startmywedding.common.exception.BadRequestException;
 import com.startmywedding.common.exception.ForbiddenException;
 import com.startmywedding.common.exception.ResourceNotFoundException;
+import com.startmywedding.modules.booking.service.BookingCouplesAdapter;
+import com.startmywedding.modules.user.dto.CoupleNames;
 import com.startmywedding.modules.user.service.UserService;
 import com.startmywedding.modules.vendor.dto.request.PackageCreateRequest;
 import com.startmywedding.modules.vendor.dto.request.PackageUpdateRequest;
@@ -64,7 +67,8 @@ import jakarta.validation.ConstraintViolationException;
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @ImportAutoConfiguration(ValidationAutoConfiguration.class)
 @Import({ JpaConfig.class, VendorPackageService.class, PackageAttributeValidator.class, FreePlanPackageLimit.class,
-        UserService.class, PackageLookupService.class, VendorPackageServiceTest.Beans.class })
+        UserService.class, PackageLookupService.class, BookingCouplesAdapter.class,
+        VendorPackageServiceTest.Beans.class })
 @Testcontainers(disabledWithoutDocker = true)
 class VendorPackageServiceTest {
 
@@ -109,6 +113,9 @@ class VendorPackageServiceTest {
 
     @Autowired
     private PackageAttributeValidator packageValidator;
+
+    @Autowired
+    private UserService userService;
 
     // ---- approved vendors only ----
 
@@ -160,12 +167,80 @@ class VendorPackageServiceTest {
     void createPrivatePackageForAnActiveCouple() {
         Vendor vendor = saveVendor(VendorStatus.APPROVED);
         Long couple = insertUser("COUPLE");
+        insertBookingRequest(vendor, couple, "PENDING");
 
         VendorPackageResponse created = service.create(vendor.getUserId(), privateRequest(couple));
 
         assertThat(created.visibility()).isEqualTo(PackageVisibility.PRIVATE);
         assertThat(created.coupleUserId()).isEqualTo(couple);
         assertThat(created.status()).isEqualTo(PackageStatus.DRAFT);
+        assertThat(created.coupleNames()).isNotNull();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "REJECTED", "CANCELLED", "COMPLETED" })
+    void aRequestInAnyStatusLetsTheVendorMakeAPrivatePackage(String status) {
+        // LP: couples who sent this vendor a request, with any status
+        Vendor vendor = saveVendor(VendorStatus.APPROVED);
+        Long couple = insertUser("COUPLE");
+        insertBookingRequest(vendor, couple, status);
+
+        assertThat(service.create(vendor.getUserId(), privateRequest(couple)).coupleUserId()).isEqualTo(couple);
+    }
+
+    @Test
+    void vendorCantUseACoupleWhoNeverSentThemARequest() {
+        // LP test 5: a request to ANOTHER vendor doesn't count either
+        Vendor vendor = saveVendor(VendorStatus.APPROVED);
+        Vendor otherVendor = saveVendor(VendorStatus.APPROVED);
+        Long stranger = insertUser("COUPLE");
+        Long otherVendorsCouple = insertUser("COUPLE");
+        insertBookingRequest(otherVendor, otherVendorsCouple, "PENDING");
+
+        for (Long couple : List.of(stranger, otherVendorsCouple)) {
+            assertThat(violations(() -> service.create(vendor.getUserId(), privateRequest(couple))))
+                    .containsExactly(Map.entry("coupleUserId", ValidPackageValidator.UNKNOWN_COUPLE));
+        }
+        // Only the other vendor's request package exists; nothing was saved for ours
+        assertThat(packageRepository.findAllOwned(vendor.getId())).isEmpty();
+    }
+
+    @Test
+    void oldPrivatePackageWithoutARequestCanStillBeEdited() {
+        // LP test 4: made before SMW-134, its couple never sent a request
+        Vendor vendor = saveVendor(VendorStatus.APPROVED);
+        Long couple = insertUser("COUPLE");
+        VendorPackage pkg = savePackage(vendor, PackageVisibility.PRIVATE, couple, PackageStatus.PUBLISHED);
+
+        VendorPackageResponse edited = edit(vendor, pkg);
+
+        assertThat(edited.name()).isEqualTo("Edit");
+        assertThat(edited.coupleUserId()).isEqualTo(couple);
+    }
+
+    @Test
+    void coupleNamesOnlyOnPrivatePackages() {
+        Vendor vendor = saveVendor(VendorStatus.APPROVED);
+        Long couple = insertUser("COUPLE");
+        entityManager.createNativeQuery("update users set bride_name = 'Nadee', groom_name = 'Kasun' where id = ?1")
+                .setParameter(1, couple).executeUpdate();
+        Long oldCouple = insertUser("COUPLE");
+        savePackage(vendor, PackageVisibility.PUBLIC, null, PackageStatus.PUBLISHED);
+        VendorPackage named = savePackage(vendor, PackageVisibility.PRIVATE, couple, PackageStatus.DRAFT);
+        VendorPackage unnamed = savePackage(vendor, PackageVisibility.PRIVATE, oldCouple, PackageStatus.DRAFT);
+        clear();
+
+        List<VendorPackageResponse> list = service.list(vendor.getUserId());
+
+        assertThat(list).filteredOn(p -> p.visibility() == PackageVisibility.PUBLIC)
+                .allSatisfy(p -> assertThat(p.coupleNames()).isNull());
+        assertThat(list).filteredOn(p -> p.id().equals(named.getId())).singleElement()
+                .satisfies(p -> assertThat(p.coupleNames()).isEqualTo(new CoupleNames("Nadee", "Kasun")));
+        // Old account: the object is there, the names are null (the frontend shows a clear text)
+        assertThat(list).filteredOn(p -> p.id().equals(unnamed.getId())).singleElement()
+                .satisfies(p -> assertThat(p.coupleNames()).isEqualTo(new CoupleNames(null, null)));
+        assertThat(service.get(vendor.getUserId(), named.getId()).coupleNames())
+                .isEqualTo(new CoupleNames("Nadee", "Kasun"));
     }
 
     @Test
@@ -175,12 +250,16 @@ class VendorPackageServiceTest {
         Long disabledCouple = insertUser("COUPLE");
         entityManager.createNativeQuery("update users set status = 'DISABLED' where id = ?1")
                 .setParameter(1, disabledCouple).executeUpdate();
+        // Even with a request, an inactive account is refused
+        insertBookingRequest(vendor, disabledCouple, "PENDING");
 
         for (Long couple : List.of(999_999L, vendorUser, disabledCouple)) {
             assertThat(violations(() -> service.create(vendor.getUserId(), privateRequest(couple))))
                     .containsExactly(Map.entry("coupleUserId", ValidPackageValidator.UNKNOWN_COUPLE));
         }
-        assertThat(packageRepository.findAllOwned(vendor.getId())).isEmpty();
+        // The request helper made one public package; no private one was saved
+        assertThat(packageRepository.findAllOwned(vendor.getId()))
+                .noneMatch(p -> p.getVisibility() == PackageVisibility.PRIVATE);
     }
 
     @Test
@@ -214,8 +293,10 @@ class VendorPackageServiceTest {
             savePackage(vendor, PackageVisibility.PUBLIC, null, PackageStatus.PUBLISHED);
         }
         savePackage(vendor, PackageVisibility.PRIVATE, insertUser("COUPLE"), PackageStatus.PUBLISHED);
+        Long couple = insertUser("COUPLE");
+        insertBookingRequest(vendor, couple, "PENDING");
 
-        assertThat(service.create(vendor.getUserId(), privateRequest(insertUser("COUPLE"))).id()).isNotNull();
+        assertThat(service.create(vendor.getUserId(), privateRequest(couple)).id()).isNotNull();
     }
 
     @Test
@@ -513,7 +594,7 @@ class VendorPackageServiceTest {
 
     private VendorPackageService serviceAt(String instant) {
         return new VendorPackageService(vendorRepository, packageRepository, valueRepository, editRepository,
-                attributeRepository, packageValidator, new FreePlanPackageLimit(),
+                attributeRepository, packageValidator, new FreePlanPackageLimit(), userService,
                 Clock.fixed(Instant.parse(instant), ZoneOffset.UTC));
     }
 
@@ -583,6 +664,24 @@ class VendorPackageServiceTest {
         pkg.setCustomForCoupleId(couple);
         pkg.setStatus(status);
         return packageRepository.saveAndFlush(pkg);
+    }
+
+    // Plain SQL booking row (the booking module's table), on a new public package of this vendor
+    private void insertBookingRequest(Vendor vendor, Long couple, String status) {
+        VendorPackage pkg = savePackage(vendor, PackageVisibility.PUBLIC, null, PackageStatus.PUBLISHED);
+        entityManager.createNativeQuery("""
+                insert into booking (couple_user_id, package_id, vendor_id, status, package_name, price,
+                    booking_fee_percent, booking_fee, vendor_business_name, category_code, wedding_date,
+                    cancelled_by, created_at, updated_at)
+                values (?1, ?2, ?3, ?4, 'Package', 50000, 15, 7500, 'Test Vendor', 'PHOTOGRAPHER', '2027-03-20',
+                    ?5, now(6), now(6))
+                """)
+                .setParameter(1, couple)
+                .setParameter(2, pkg.getId())
+                .setParameter(3, vendor.getId())
+                .setParameter(4, status)
+                .setParameter(5, "CANCELLED".equals(status) ? "COUPLE" : null)
+                .executeUpdate();
     }
 
     private void softDelete(VendorPackage pkg) {

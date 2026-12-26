@@ -29,9 +29,11 @@ public class PackageAttributeValidator {
         this.validator = validator;
     }
 
-    // Returns the values to save: trimmed, blanks dropped, booleans lower case, in the category's order
-    public List<PackageAttributeInput> validate(PackageFields data, List<CategoryAttribute> categoryAttributes) {
-        PackageSubmission submission = new PackageSubmission(data, categoryAttributes);
+    // Returns the values to save: trimmed, blanks dropped, booleans lower case, in the category's order.
+    // vendorId = the vendor making the package (private package couple check, SMW-134)
+    public List<PackageAttributeInput> validate(PackageFields data, List<CategoryAttribute> categoryAttributes,
+            Long vendorId) {
+        PackageSubmission submission = new PackageSubmission(data, categoryAttributes, vendorId);
         Set<ConstraintViolation<PackageSubmission>> violations = validator.validate(submission);
         if (!violations.isEmpty()) {
             throw new ConstraintViolationException(violations);

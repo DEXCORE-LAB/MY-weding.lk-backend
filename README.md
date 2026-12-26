@@ -433,7 +433,10 @@ POST body for a public package:
 }
 ```
 
-For a private package send `"visibility": "PRIVATE"` and `"coupleUserId": 12`. PUT takes the same body
+For a private package send `"visibility": "PRIVATE"` and `"coupleUserId": 12`. The couple must be an
+active couple account that sent this vendor a booking request (any status); otherwise it's 400 with
+`fieldErrors[coupleUserId]` "Unknown couple" (SMW-134). Vendors get the ids from
+`GET /api/v1/vendor/booking-couples` (see Bookings). PUT takes the same body
 without `visibility` and `coupleUserId` (they can't change) and replaces everything: an attribute you
 leave out is removed.
 
@@ -453,6 +456,7 @@ This is the 201 answer. The other vendor endpoints (except DELETE) use the same 
   "advancePercent": 15,
   "visibility": "PUBLIC",
   "coupleUserId": null,
+  "coupleNames": null,
   "status": "DRAFT",
   "locked": false,
   "displayOrder": 2,
@@ -467,6 +471,8 @@ This is the 201 answer. The other vendor endpoints (except DELETE) use the same 
 ```
 
 `status` is `DRAFT`, `PUBLISHED` or `UNPUBLISHED`. `editsLeftThisMonth` is `null` when edits don't count.
+`coupleNames` (`{"brideName": ..., "groomName": ...}`) is only set on private packages. It is `null` if the
+couple's account is gone, and both names are `null` for accounts made before couple names existed.
 
 #### Compare and the couple's private packages
 
@@ -509,10 +515,10 @@ Both answer with a list of this shape (a couple without private packages gets `[
 
 - Everyone gets the Free limit of 3. It comes from the `PackagePlanLimit` port, and its only adapter,
   `FreePlanPackageLimit`, always returns 3. The subscription module must replace that adapter.
-- The vendor has to type in `coupleUserId`, because vendors can't look up couples yet. The proper flow
-  comes with messaging/booking in Sprint 3.
-- `base_package_id` (a private package based on a public one) and reordering aren't built. New packages
-  go last.
+- Until messaging exists, a vendor can only make a private package for a couple who sent them a booking
+  request (LP, SMW-134). Private packages made before that rule can still be edited.
+- `base_package_id` stays empty (LP, SMW-134: a private copy only fills in the form) and reordering isn't
+  built. New packages go last.
 - Nothing locks a package yet; the booking module will.
 - On public paths an expired or invalid token counts as no token, so compare returns 404 for a couple's
   own private package. The frontend (SMW-110) must refresh the token before calling compare when the user
@@ -550,6 +556,7 @@ later (Sprint 4).
 | POST `/api/v1/vendor/bookings/{id}/accept` | approved `VENDOR` | 200, `ACCEPTED`, no request body |
 | POST `/api/v1/vendor/bookings/{id}/reject` | approved `VENDOR` | 200, `REJECTED`, no request body |
 | POST `/api/v1/vendor/bookings/{id}/cancel` | approved `VENDOR` | 200, `CANCELLED`, no request body |
+| GET `/api/v1/vendor/booking-couples` | approved `VENDOR` | 200, couples who sent me a request (array, SMW-134) |
 
 401 without a valid token, 403 (no `code`) for another role, and 403 `VENDOR_NOT_APPROVED` for a vendor
 who isn't approved. Another couple's or another vendor's booking is 404 "Booking not found", the same as
@@ -593,6 +600,18 @@ names). Everything else is the same.
   sent, so later package edits don't change the booking. `bookingFee` = price × percent ÷ 100, 2 decimals
   (half up).
 - `taskId` is `null` when the couple deleted the task later.
+
+`GET /api/v1/vendor/booking-couples` is for choosing the couple of a private package. Every couple who sent
+this vendor a request (any status) comes once, newest request first, with the wedding date of that latest
+request. No email or phone:
+
+```json
+[
+  { "coupleUserId": 12, "coupleNames": { "brideName": "Nimali", "groomName": "Kasun" }, "weddingDate": "2027-12-04" }
+]
+```
+
+`coupleNames` is `null` if the account is gone; both names are `null` for accounts without names.
 
 #### Rules
 

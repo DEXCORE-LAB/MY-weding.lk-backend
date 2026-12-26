@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Collection;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Set;
 
 import org.slf4j.Logger;
@@ -19,6 +20,7 @@ import com.startmywedding.common.exception.BadRequestException;
 import com.startmywedding.common.exception.DuplicateResourceException;
 import com.startmywedding.common.exception.ResourceNotFoundException;
 import com.startmywedding.common.response.PageResponse;
+import com.startmywedding.modules.booking.dto.response.BookingCoupleResponse;
 import com.startmywedding.modules.booking.dto.response.VendorBookingResponse;
 import com.startmywedding.modules.booking.entity.Booking;
 import com.startmywedding.modules.booking.entity.BookingParty;
@@ -76,6 +78,17 @@ public class VendorBookingService {
                 ? bookingRepository.findForVendor(vendorId, pageable)
                 : bookingRepository.findForVendorByStatuses(vendorId, statuses, pageable);
         return PageResponse.from(found.map(this::toResponse));
+    }
+
+    // SMW-134: couples who sent this vendor a request (any status), once each, with their latest wedding date
+    @Transactional(readOnly = true)
+    public List<BookingCoupleResponse> listCouples(Long vendorUserId) {
+        Long vendorId = vendorQueryService.getApprovedVendorId(vendorUserId);
+        return bookingRepository.findLatestPerCoupleForVendor(vendorId).stream()
+                .map(booking -> new BookingCoupleResponse(booking.getCoupleUserId(),
+                        userService.findCoupleNames(booking.getCoupleUserId()).orElse(null),
+                        booking.getWeddingDate()))
+                .toList();
     }
 
     @Transactional(readOnly = true)
