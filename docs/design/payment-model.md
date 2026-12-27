@@ -3,9 +3,11 @@
 How a couple pays the booking fee (the advance) through PayHere, how that confirms a booking, and what
 happens to the booking and the money when something changes. Design only, no code.
 
-Written by KL. **Status: draft.** The rules are decided by LP. SN still reviews the booking and vendor parts,
-and N the task parts. Section 1 has the main rules, and section 11 the decisions for special cases (F20 to F31
-and G1 to G4).
+Written by KL. **Status: decided by LP, reviewed by SN and N.** Section 1 has the main rules, and section 11 the
+decisions for special cases (F20 to F31 and G1 to G4).
+
+**What is built when:** everything here is for Sprint 4, except the date change request. That comes **after Sprint 4**
+and is marked that way (section 7).
 
 ## 1. Rules
 
@@ -29,7 +31,7 @@ and G1 to G4).
 
 - The fee is held until after the wedding, then an admin releases it to the vendor.
 - The vendor chooses on each package if the fee is refundable. This decides what happens when the couple
-  cancels, clears the date, or goes ahead with a date the vendor declined.
+  cancels or clears the date and, after Sprint 4, when they go ahead with a date the vendor declined.
 - Refundable means: the couple can cancel and get the full fee back until the day before the wedding.
 - If the vendor cancels and an admin approves it, the couple always gets the fee back.
 - PayHere's charge comes out of the vendor's advance, not out of the couple's pocket.
@@ -46,8 +48,8 @@ it still belongs to the couple's booking.
 |---|---|
 | Longest payment deadline before the wedding | 90 days |
 | Shortest time to pay | 3 days |
-| Vendor's time to answer a date change | 7 days |
-| Couple's time to decide on a date change | 3 days |
+| Vendor's time to answer a date change (after Sprint 4) | 7 days |
+| Couple's time to decide on a date change (after Sprint 4) | 3 days |
 
 All dates use the date in Sri Lanka, like bookings already do.
 
@@ -108,7 +110,7 @@ The couple can pay until the end of that day. Examples for a wedding on 20 Feb 2
 | 1 Feb | 4 Feb | The deadline has passed, so the couple gets 3 days |
 | 18 Feb | 20 Feb | 3 days would go past the wedding day |
 
-### Expiry
+### The daily job: expiry, completed and reminders
 
 A daily job at 01:00 changes `ACCEPTED` bookings to `EXPIRED` when their pay-by date has passed, and sets the
 task to `NO_VENDOR`. The hour after midnight gives a payment that was started late in the evening time to
@@ -117,7 +119,10 @@ project has no scheduled jobs yet, so this will be the first one.
 
 - A booking whose payment had the wrong amount doesn't expire until the refund is done. Then the couple gets at
   least 3 new days (F20).
-- `PENDING` bookings expire the day after the wedding date (F24).
+- `PENDING` bookings expire the day after the wedding date, and their task goes to `NO_VENDOR` (F24).
+- `CONFIRMED` bookings become `COMPLETED` the day after the wedding date, and their task too. An open complaint
+  doesn't stop this, but it still stops the release of the money (F26).
+- The same job sends the reminder emails (F25).
 
 ### What the booking copies from the package
 
@@ -187,25 +192,31 @@ Every other move is refused. A late "failed" message can never undo `HELD`, and 
 | Payment failed | FAILED | ACCEPTED | AWAITING_PAYMENT |
 | Paid | HELD | CONFIRMED | CONFIRMED |
 | Not paid in time | EXPIRED (shown) | EXPIRED (new) | NO_VENDOR |
+| The vendor hasn't answered by the day after the wedding (F24) | None | EXPIRED (new) | NO_VENDOR |
 | The vendor is full, before this couple paid | None | CANCELLED, by SYSTEM (new) | NO_VENDOR |
 | Money arrived too late | REFUND_DUE, then REFUNDED | Unchanged | Unchanged |
 | Couple cancels after paying, refundable | REFUND_DUE, then REFUNDED | CANCELLED, by COUPLE | CANCELLED |
 | Couple cancels after paying, not refundable | HELD, RELEASED after the original wedding date | CANCELLED, by COUPLE | CANCELLED |
 | Couple clears the date after paying | Same two cases | CANCELLED, by COUPLE | CANCELLED |
 | Admin approves the vendor's cancellation | REFUND_DUE, then REFUNDED | CANCELLED, by VENDOR | CANCELLED |
-| Date change applied, vendor accepted | HELD, release moves to the new date | CONFIRMED, with the new date | CONFIRMED |
-| Date change applied, vendor declined | Same two cases as a couple cancel | CANCELLED, by COUPLE | CANCELLED |
-| Wedding is over | HELD, then RELEASED | COMPLETED | COMPLETED |
+| After Sprint 4: date change applied, vendor accepted | HELD, release moves to the new date | CONFIRMED, with the new date | CONFIRMED |
+| After Sprint 4: date change applied, vendor declined | Same two cases as a couple cancel | CANCELLED, by COUPLE | CANCELLED |
+| Wedding is over, from the day after it | HELD, then RELEASED | COMPLETED, by the daily job | COMPLETED |
 | Dispute lost before the wedding day | CHARGED_BACK | CANCELLED, by SYSTEM | CANCELLED |
 | Dispute lost on or after the wedding day | CHARGED_BACK | Unchanged, COMPLETED stays COMPLETED | Unchanged |
 
 `CONFIRMED` is set only by a verified payment. No endpoint lets a couple, vendor or admin set it.
 
+**The couple can mark a `CONFIRMED` task as done** only on or after the wedding date. This changes the task, not the
+booking. So the task can already be `COMPLETED` when the daily job completes the booking, or when the booking is
+cancelled on the wedding day because an admin approved the vendor's cancellation. Both must work.
+
 **The place is free at once** when a confirmed booking is cancelled, because only `CONFIRMED` bookings are
 counted (section 6).
 
 **The original wedding date** is simply `booking.wedding_date`. A cancelled booking keeps the date it had, and a
-moved booking has the new date. So one rule covers every release: from the day after `booking.wedding_date`.
+moved booking (after Sprint 4) has the new date. So one rule covers every release: from the day after
+`booking.wedding_date`.
 
 ## 5. How the notify URL confirms a payment
 
@@ -265,9 +276,9 @@ again. So the design works when a message arrives twice, late, in the wrong orde
 | **Never** | We ask PayHere ourselves (below) |
 | **We crash while handling it** | The transaction rolls back and we don't answer 200. If PayHere doesn't send it again, asking them finds it |
 
-**Lock order.** The same as everywhere else (section 6): the vendor, then the booking, then the payment. We first find
-the payment by `order_id` without a lock, only to know its booking and vendor. After taking the locks we read the
-payment again, and only that status counts.
+**Lock order.** The same as everywhere else (section 6): the vendor, the booking, the payment, the package, then the
+task. We first find the payment by `order_id` without a lock, only to know its booking and vendor. After taking the
+locks we read the payment again, and only that status counts.
 
 **Asking PayHere ourselves.** A job uses the Retrieval API to search by `order_id`:
 
@@ -304,11 +315,20 @@ contain only our booking id and payment id.
   and `ACCEPTED` ones get it and go back to `PENDING`, because the vendor accepted without knowing it.
 - No couple can have a `CONFIRMED` booking without a time, because nothing sets `CONFIRMED` before payments
   exist.
-- After that, the time can be changed but not removed while the couple has open or confirmed bookings.
+- After that, the time can be changed but not removed while the couple has open or confirmed bookings (409
+  `WEDDING_TIME_HAS_BOOKINGS`). With a `CONFIRMED` booking, changing it follows section 7.
+- If one save clears both the date and the time, the rules for clearing the date decide (section 7).
+
+The time is part of `GET` and `PUT /api/v1/couple/wedding`, of the date change event (also sent when only the time
+changes), and of the locked read that booking uses.
+
+**`PUT /couple/wedding` replaces every field.** An old page that doesn't know the time would clear it. So the backend
+and frontend changes go out together.
 
 ### Counting places
 
-`vendor.max_bookings_per_half_day` is new, at least 1. For one vendor and date:
+`vendor.max_bookings_per_half_day` is new, default 1 and at least 1. It becomes the 8th field of
+`PUT /api/v1/vendor/me`. If the field is missing, the saved value stays. For one vendor and date:
 
 | Booking | Uses |
 |---|---|
@@ -322,6 +342,14 @@ contain only our booking id and payment id.
 - When the vendor is full for a request's time, sending or accepting that request answers 409 `VENDOR_FULL`.
 - If the vendor lowers the number, confirmed bookings stay. They only can't take new ones.
 
+### Sending and accepting a request
+
+- **Sending** copies the deadline, the refund option and the wedding time to the booking (section 2), and checks
+  `WEDDING_TIME_REQUIRED` and `VENDOR_FULL`. The check for `DATE_CHANGE_OPEN` comes after Sprint 4.
+- **Accepting** locks the vendor, then the booking. Then it checks `VENDOR_FULL` and `WEDDING_TIME_REQUIRED`, and
+  sets `pay_by`. Today it locks only the booking, and the vendor's row can be locked only by user id. This needs a new
+  lock by vendor id.
+
 ### Making "first to pay" safe
 
 A unique key can't count places, so a lock protects them:
@@ -334,8 +362,22 @@ A unique key can't count places, so a lock protects them:
    cancelled, by `SYSTEM`. Bookings that still fit stay as they are.
 
 Every flow takes its locks in the same order: the couple's wedding details, vendors by id, bookings by id,
-payments by id, then tasks. If the database still stops a transaction because of a deadlock, it runs again in a
-new one.
+payments by id, packages by id, then tasks. If the database still stops a transaction because of a deadlock, it runs
+again in a new one.
+
+**Tasks are locked too.** Every task change, by the couple or by booking, locks the task row first. Today there is no
+lock, so an edit by the couple could put an old status back.
+
+### Locking and unlocking a package
+
+- A package is locked when a booking for it is `CONFIRMED`.
+- It unlocks when it has no `CONFIRMED` booking left: after a cancel, clearing the date, a lost dispute or
+  `COMPLETED`.
+- The package row is locked in the database while `locked` is set or cleared. Publish and unpublish must lock the row
+  too, because today they could write an old value back.
+- Every flow that confirms or ends a `CONFIRMED` booking locks the vendor first and counts with a locking read. If not,
+  two bookings of one package that end at the same moment could each still see the other one, and the package would
+  stay locked.
 
 ### Problem cases
 
@@ -356,10 +398,36 @@ then get a full refund.
 
 ## 7. Changing the wedding date or time after paying
 
-The date is not locked. This section is for couples with at least one `CONFIRMED` booking. Without one, a change
-works as today: open bookings move to the new date and `ACCEPTED` ones go back to `PENDING`.
+This section is for couples with at least one `CONFIRMED` booking. Without one, a change works as today: open bookings
+get the new date and time, and `ACCEPTED` ones go back to `PENDING`.
 
-### The flow
+| Part | When |
+|---|---|
+| Changing the date or time is refused with 409 `DATE_CHANGE_NEEDS_VENDORS` | Sprint 4 |
+| Clearing the date | Sprint 4 |
+| The date change request: the flow, statuses, going ahead, both tables, its endpoints, `DATE_CHANGE_OPEN`, and F28 to F30 | After Sprint 4 |
+
+### In Sprint 4
+
+- A new date or time answers 409 `DATE_CHANGE_NEEDS_VENDORS` and nothing changes, also not the open bookings. The page
+  tells the couple to contact support.
+- F31 is about the date change request too. In Sprint 4, unpaid bookings move only when the couple has no `CONFIRMED`
+  booking.
+
+### Clearing the date (Sprint 4)
+
+- `CONFIRMED` bookings are cancelled at once, with the same refund choice. No vendor is asked.
+- The couple must confirm it first, with `"confirmCancelBookings": true` in `PUT /couple/wedding`. The date change event
+  passes it on to booking. Without it, the answer is 409 `CONFIRM_CANCEL_BOOKINGS`, and the page lists each booking and
+  says if its fee comes back.
+- From the wedding day on, the date can't be cleared while there are `CONFIRMED` bookings (409 `CANCEL_TOO_LATE`),
+  the same as cancelling (G3).
+- `PENDING` and `ACCEPTED` bookings still block clearing the date, as today. The couple cancels those first.
+- After Sprint 4, it also closes an open date change request.
+
+**Everything from here to the end of section 7 comes after Sprint 4.**
+
+### The flow (after Sprint 4)
 
 1. The couple asks for a new date or time. Nothing changes yet, and the page says what can happen.
 2. Every vendor with a `CONFIRMED` booking is asked. They have 7 days. No answer means declined.
@@ -369,7 +437,7 @@ works as today: open bookings move to the new date and `ACCEPTED` ones go back t
 5. The couple decides. If they don't go ahead, nothing changes.
 6. If they go ahead, everything happens in one transaction (below).
 
-### Statuses
+### Statuses (after Sprint 4)
 
 No new booking status. The booking stays `CONFIRMED`, and the change is stored separately:
 
@@ -399,7 +467,7 @@ the couple sees doesn't change under them, except in the two cases below.
 - **A confirmed booking is cancelled while a request is open.** Its answer no longer counts. If no confirmed
   booking is left, the couple can go ahead at once.
 
-### Going ahead
+### Going ahead (after Sprint 4)
 
 The couple sends the version of the request they saw. If the answers changed since then, nothing is applied and
 they get the new result to look at. So a booking is never cancelled without the couple having seen it.
@@ -423,17 +491,7 @@ In one transaction:
 5. The wedding details get the new date and time, and the request becomes `APPLIED`.
 6. If a vendor is now full on the new date, bookings that no longer fit are cancelled, as in section 6.
 
-### Clearing the date
-
-- `CONFIRMED` bookings are cancelled at once, with the same refund choice. No vendor is asked.
-- The couple must confirm it first. Without that, the answer is 409 `CONFIRM_CANCEL_BOOKINGS`, and the page lists
-  each booking and says if its fee comes back.
-- An open date change request is closed.
-- From the wedding day on, the date can't be cleared while there are `CONFIRMED` bookings (409 `CANCEL_TOO_LATE`),
-  the same as cancelling (G3).
-- `PENDING` and `ACCEPTED` bookings still block clearing the date, as today. The couple cancels those first.
-
-### Tables
+### Tables (after Sprint 4)
 
 **`date_change_request`**
 
@@ -463,12 +521,13 @@ In one transaction:
 | answered_at | DATETIME(6) | |
 | created_at, updated_at | DATETIME(6) | |
 
-Both tables belong to the booking module. The daily job at 01:00 also closes the vendors' answer time and
+Both tables belong to the booking module. The daily job at 01:00 then also closes the vendors' answer time and
 requests nobody decided on. Every action checks the dates itself too.
 
 ## 8. Planned API and tables
 
-Nothing in this section exists yet.
+Nothing in this section exists yet, unless it says so. The date change request comes after Sprint 4: its endpoints,
+`DATE_CHANGE_OPEN` and the decisions F28 to F30.
 
 ### Payment endpoints
 
@@ -492,6 +551,11 @@ Nothing in this section exists yet.
 |---|---|---|
 | `POST /api/v1/couple/bookings/{id}/cancel` | Couple | Exists. Must also allow `CONFIRMED`, until the day before the wedding (then 409 `CANCEL_TOO_LATE`) |
 | `POST /api/v1/admin/bookings/{id}/cancel-for-vendor` | Admin | Approve the vendor's cancellation |
+
+**After Sprint 4**, for the date change request:
+
+| Method and path | Who | Purpose |
+|---|---|---|
 | `POST /api/v1/couple/date-changes` | Couple | Ask for a new date or time |
 | `GET /api/v1/couple/date-changes/current` | Couple | The open request with all answers |
 | `POST /api/v1/couple/date-changes/{id}/apply` | Couple | Go ahead. Body `{"version": 4}` |
@@ -499,8 +563,19 @@ Nothing in this section exists yet.
 | `GET /api/v1/vendor/date-changes` | Vendor | Requests waiting for an answer |
 | `POST /api/v1/vendor/date-changes/{answerId}/accept` and `/decline` | Vendor | Answer |
 
-Saving the wedding details with a new date or time answers 409 `DATE_CHANGE_NEEDS_VENDORS` when the couple has
-confirmed bookings. The frontend then offers the date change request.
+### Wedding details endpoints
+
+`GET` and `PUT /api/v1/couple/wedding` exist. They also get `weddingTime`, and `PUT` gets `confirmCancelBookings`.
+New answers of `PUT` in Sprint 4:
+
+| Answer | Code | When |
+|---|---|---|
+| 409 | DATE_CHANGE_NEEDS_VENDORS | A new date or time while there are `CONFIRMED` bookings. The page tells the couple to contact support |
+| 409 | CONFIRM_CANCEL_BOOKINGS | Clearing the date with `CONFIRMED` bookings, without `"confirmCancelBookings": true` |
+| 409 | CANCEL_TOO_LATE | Clearing the date with `CONFIRMED` bookings, on or after the wedding day |
+| 409 | WEDDING_TIME_HAS_BOOKINGS | Removing the time while there are open or confirmed bookings |
+
+Clearing the date with open bookings answers 409 `WEDDING_DATE_HAS_OPEN_REQUESTS`, as today.
 
 ### Checkout
 
@@ -566,16 +641,26 @@ Body: `{"bookingId": 12}`. Answer 201:
 | Where | Change | Owner |
 |---|---|---|
 | `vendor_package` | `payment_deadline_days` (0 to 90), `fee_refundable` | SN |
-| `vendor` | `max_bookings_per_half_day`, default 1 | SN |
-| Vendor service | A method that locks a vendor's row and returns the number of places, and one that sets `vendor_package.locked`. The column exists, but nothing sets it yet | SN |
+| Package API and form | Both fields in the create and update requests, the responses, the package form and the lookup booking copies from. Changing them counts as one of the 2 edits per month | SN |
+| `vendor` | `max_bookings_per_half_day`, default 1, minimum 1 | SN |
+| Vendor profile API and form | `max_bookings_per_half_day` as the 8th field of `PUT /api/v1/vendor/me`, and in the business profile form (section 6) | SN |
+| Vendor service | A method that locks a vendor's row by vendor id and returns the number of places | SN |
+| Package lock | Setting and clearing `vendor_package.locked` with the package row locked. The column exists, but nothing sets it yet. Publish and unpublish lock the row too (section 6) | SN |
 | `booking` | `wedding_time`, `payment_deadline_days`, `fee_refundable`, `pay_by`, `last_payment_email_on` | SN |
-| `booking` checks | Status `EXPIRED`, and `SYSTEM` for `cancelled_by` | SN |
-| Booking service | `confirmPaid`, cancel for `CONFIRMED`, counting places, date change requests, the daily job | SN |
-| Wedding date listener | Must also handle `CONFIRMED` bookings and the wedding time. Today it moves only `PENDING` and `ACCEPTED` ones | SN |
-| Booking `COMPLETED` | Something must set it on or after the wedding date. The status exists, but no code sets it. Releasing the money doesn't wait for it | SN |
+| `booking` checks | A new migration: status `EXPIRED`, and `SYSTEM` for `cancelled_by` | SN |
+| Booking service | `confirmPaid`, cancel for `CONFIRMED`, counting places, the new checks and locks when sending and accepting (section 6). After Sprint 4: date change requests | SN |
+| Admin cancel-for-vendor endpoint | `POST /api/v1/admin/bookings/{id}/cancel-for-vendor` | SN |
+| Daily job | Expiry, `CONFIRMED` to `COMPLETED` the day after the wedding for the booking and its task, and the reminder emails (section 2). `COMPLETED` exists, but no code sets it for bookings. Releasing the money doesn't wait for it | SN |
+| Wedding date listener | Must also handle `CONFIRMED` bookings, the wedding time and `confirmCancelBookings`. Today it moves only `PENDING` and `ACCEPTED` ones | SN |
+| Booking pages, frontend | The badge and text for `EXPIRED` and for a cancel by `SYSTEM`, for the couple and the vendor. Today a `SYSTEM` cancel would show "You cancelled" to the couple and "by you" to the vendor | SN |
+| Vendor's bookings page, frontend | `EXPIRED` in the Closed tab, and a tab for `CONFIRMED` and `COMPLETED` | SN |
 | `wedding_details` | `wedding_time` | N |
-| Wedding details service | A method that saves the new date inside the booking module's transaction. Today's `save` refuses to run in one | N |
-| `TaskService` | Moves to `CONFIRMED` and `CANCELLED` | N |
+| Wedding details API and page | `weddingTime` in `GET` and `PUT /api/v1/couple/wedding`, and `confirmCancelBookings` in `PUT`. Backend and frontend go out together (section 6) | N |
+| Date change event and locked read | Both also carry the time. The event is also sent when only the time changes, and it passes on `confirmCancelBookings` | N |
+| Wedding details service, after Sprint 4 | A new method that saves the new date and time inside the booking module's transaction. It keeps the venue and district and doesn't send the date change event. Today's `save` refuses to run in a transaction | N |
+| `TaskService` moves | To `CONFIRMED`, `CANCELLED` and `COMPLETED` for booking. The move to `COMPLETED` accepts a task that is already `COMPLETED`, and the move to `CANCELLED` accepts a `COMPLETED` task too | N |
+| `TaskService` rule for couples | A `CONFIRMED` task can be marked as done only on or after the wedding date | N |
+| `TaskService` lock | Every task change locks the task row first (section 6) | N |
 
 The database checks only that the deadline isn't negative, because the maximum of 90 is a setting.
 
@@ -589,12 +674,23 @@ refundable, because that is closest to the old rules (G1).
   transaction**, like `WeddingDateChangedEvent` today. Then the two modules don't call each other in a circle.
 - Emails go out after the commit, so a failed email never undoes a payment.
 
-**task-model.md must change with this**, after N agrees:
+**task-model.md must change with this** (N):
 
 - Payment to task: one transaction instead of the planned `PaymentSucceededEvent` after the commit.
 - Remove "expiry 14 days before the wedding" and "advance only 30 to 14 days before".
+- Remove "no new marketplace requests in the last 14 days".
 - Remove the rule that after an expiry the couple can only switch to an external vendor.
-- The move from `AWAITING_PAYMENT` to `NO_VENDOR` happens when the vendor is full, not on the first payment.
+- The moves between statuses:
+
+| From | To | When |
+|---|---|---|
+| AWAITING_VENDOR | NO_VENDOR | As today, and also when the vendor is full or an unanswered request expires |
+| AWAITING_PAYMENT | NO_VENDOR | The vendor is full (not on the first payment), the booking expires, or either side cancels before payment |
+| AWAITING_PAYMENT | AWAITING_VENDOR | After a date or time change. Already in the code |
+| CONFIRMED | CANCELLED | As planned there, and also after clearing the date or a lost dispute. After Sprint 4 also after a declined date change |
+| CONFIRMED | COMPLETED | By booking the day after the wedding, or by the couple on or after the wedding date |
+| COMPLETED | COMPLETED | By booking only, when the couple marked it as done first. Nothing changes |
+| COMPLETED | CANCELLED | By booking only, when the couple marked it as done and the booking is cancelled after that |
 
 ### Release to the vendor
 
@@ -625,7 +721,8 @@ refundable, because that is closest to the old rules (G1).
 
 - Each item shows the vendor, package, wedding date and time, package price, booking fee, what is left to pay
   directly to the vendor, and **"Refundable if you cancel"** or **"Not refundable if you cancel"**.
-- The refund text shows again before the couple cancels, clears the date, or goes ahead with a date change.
+- The refund text shows again before the couple cancels or clears the date and, after Sprint 4, before they go ahead
+  with a date change.
 - Empty state: "Nothing to pay yet. Accepted bookings will show here."
 - After PayHere the couple returns to a result page, e.g. `/couple/payments/result?paymentId=41`.
 
@@ -683,7 +780,10 @@ The merchant ID and all secrets are only in KL's local `.env`. `.env.example` ge
   backend, only while testing.
 - Must be tested: every worst case in section 5, a wrong signature, a wrong amount, two couples paying for the last
   place, morning plus evening plus full day, paying after a cancel or an expiry, the pay-by date and the day after
-  it, and a date change where a place disappears before the couple goes ahead.
+  it, clearing the date with and without `confirmCancelBookings`, a new date or time with a `CONFIRMED` booking (409),
+  the daily job completing a booking whose task is already done, and two bookings of one package ending at the same
+  moment.
+- After Sprint 4 also: a date change where a place disappears before the couple goes ahead.
 
 ### Limits
 
