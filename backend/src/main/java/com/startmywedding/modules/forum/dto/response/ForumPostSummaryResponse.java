@@ -17,5 +17,7 @@ public record ForumPostSummaryResponse(
         int voteScore,
         Instant createdAt,
         // The caller's vote (1 or -1); null when logged out or not voted
-        Integer myVote) {
+        Integer myVote,
+        // Hidden by an admin; only the author ever sees true
+        boolean hidden) {
 }

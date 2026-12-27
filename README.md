@@ -111,10 +111,11 @@ message text (messages may change). The key is left out when there is no code.
 | POST `/api/v1/vendor-applications` | 409 | `VENDOR_APPLICATION_NOT_ALLOWED` | the vendor already has a profile that is pending, approved or suspended |
 | POST `/api/v1/admin/vendor-applications/{id}/approve`, `/reject` | 409 | `APPLICATION_ALREADY_REVIEWED` | already approved or rejected, or another admin was first; reload the application |
 | POST `/api/v1/admin/vendor-applications/{id}/approve`, `/reject` | 409 | `VENDOR_STATUS_CONFLICT` | the vendor or the account isn't waiting for a review (bad data); nothing is changed |
-| Any `/api/v1/vendor/packages` or `/api/v1/vendor/bookings` endpoint | 403 | `VENDOR_NOT_APPROVED` | the vendor isn't approved (e.g. suspended) or has no vendor profile |
+| Any `/api/v1/vendor/packages`, `/api/v1/vendor/bookings` or `/api/v1/vendor/portfolio` endpoint | 403 | `VENDOR_NOT_APPROVED` | the vendor isn't approved (e.g. suspended) or has no vendor profile |
 | POST `/api/v1/vendor/packages` | 400 | `PACKAGE_LIMIT_REACHED` | already at the limit of public packages (drafts and unpublished count) |
 | PUT `/api/v1/vendor/packages/{id}` | 400 | `PACKAGE_EDIT_LIMIT_REACHED` | already edited 2 times this calendar month (Asia/Colombo) |
 | PUT, DELETE `/api/v1/vendor/packages/{id}` | 400 | `PACKAGE_LOCKED` | the package has a confirmed booking |
+| POST `/api/v1/vendor/portfolio` | 400 | `PORTFOLIO_LIMIT_REACHED` | the vendor already has 12 portfolio photos; delete one first |
 | Any upload (incl. POST `/api/v1/vendor-applications`) | 413 | `FILE_TOO_LARGE` | file over the size limit (10 MB per file, 12 MB per request) |
 | POST `/api/v1/couple/bookings` | 400 | `WEDDING_DATE_REQUIRED` | the couple hasn't saved a wedding date |
 | POST `/api/v1/couple/bookings` | 400 | `WEDDING_DATE_PASSED` | the wedding date is before today (Sri Lanka date) |
@@ -125,6 +126,15 @@ message text (messages may change). The key is left out when there is no code.
 | POST `/api/v1/vendor/bookings/{id}/accept` | 400 | `WEDDING_DATE_PASSED` | the booking's wedding date has passed |
 | POST `/api/v1/couple/bookings/{id}/cancel`, `/api/v1/vendor/bookings/{id}/accept`, `/reject`, `/cancel` | 409 | `BOOKING_STATUS_CHANGE_NOT_ALLOWED` | the booking's status doesn't allow it (also when the other side acted first); reload the booking |
 | PUT `/api/v1/couple/wedding` | 409 | `WEDDING_DATE_HAS_OPEN_REQUESTS` | clearing the date while bookings are pending or accepted; nothing is saved |
+| PUT `/api/v1/couple/gallery/post` | 400 | `GALLERY_PHOTO_INVALID` | a photo id isn't the couple's, was deleted, or is listed twice |
+| PUT `/api/v1/couple/gallery/post` | 409 | `GALLERY_BOOKING_REQUIRED` | the couple has no booking, or only rejected or cancelled ones |
+| PUT `/api/v1/couple/gallery/post` | 409 | `GALLERY_WEDDING_DETAILS_REQUIRED` | the wedding date or district isn't saved yet |
+| PUT `/api/v1/couple/gallery/post` | 409 | `GALLERY_NAMES_REQUIRED` | an old account without bride and groom names |
+| POST `/api/v1/couple/gallery/photos` | 409 | `GALLERY_PHOTO_LIMIT` | the couple already has 20 stored photos, unused ones included |
+| DELETE `/api/v1/couple/gallery/photos/{id}` | 409 | `GALLERY_PHOTO_IN_USE` | the photo is part of the post |
+| POST `/api/v1/admin/gallery/submissions/{id}/approve`, `/reject` | 409 | `GALLERY_ALREADY_REVIEWED` | already approved or rejected, or another admin was first; reload the submission |
+| POST `/api/v1/admin/forum/posts/{id}/hide` | 409 | `FORUM_POST_ALREADY_HIDDEN` | another admin hid it first; their reason is kept, reload the post |
+| POST `/api/v1/forum/posts/{id}/comments`, PUT/DELETE `/api/v1/forum/posts/{id}/vote`, PUT `/api/v1/forum/comments/{id}` | 409 | `FORUM_POST_HIDDEN` | the author's own post is hidden by an admin (everyone else gets 404) |
 
 Other errors (e.g. 409 "Email already registered", 403 "Account is disabled") have no `code`.
 Validation errors (400) have no `code` either: use `fieldErrors[].field`.
@@ -361,6 +371,35 @@ page (SMW-121). Works when the vendor has no packages yet.
 - The category is returned even if an admin has since made it inactive (a vendor can't change category).
   Get its fields from `/api/v1/categories` by `code`; an inactive category isn't listed there.
 
+### Vendor portfolio (SMW-122)
+
+| Endpoint | Who | Answer |
+|---|---|---|
+| GET `/api/v1/vendors/{id}/portfolio` | anyone, no login | 200 `[{id, url, caption, createdAt}]`, `[]` without photos; 404 "Vendor not found" if the vendor isn't approved |
+| POST `/api/v1/vendor/portfolio` (multipart `file`, optional `caption`) | approved `VENDOR` | 201 `{id, url, caption, createdAt}` |
+| DELETE `/api/v1/vendor/portfolio/{id}` | approved `VENDOR` | 204; 404 "Photo not found" for an unknown id or another vendor's photo |
+
+```json
+[{"id": 7, "url": "http://localhost:8080/api/v1/dev-files/portfolio/3f2a....jpg",
+  "caption": "Kandy reception", "createdAt": "2026-12-25T06:30:00Z"}]
+```
+
+- The vendor's own list is the public GET with the id from GET `/api/v1/vendor/me`.
+- Order: `createdAt`, then `id` (oldest first), so it never changes. At most 12 photos; a 13th gives 400
+  `PORTFOLIO_LIMIT_REACHED`. The count is checked again under a lock on the vendor row, so two uploads at
+  the same moment can't pass 12.
+- `file`: JPEG, PNG or WebP, checked by its content (not the name), up to 5 MB, else 400 with the storage's
+  message. Over 10 MB: 413 `FILE_TOO_LARGE`. A missing file gives 400 "File is empty".
+- `caption`: trimmed, up to 100 characters (else 400 "Validation failed" with `fieldErrors[caption]`). Blank or
+  missing is saved as `null`.
+- Errors come in this order: 403 `VENDOR_NOT_APPROVED`, the 12-photo limit, the caption, then the file. Nothing
+  is stored before those checks pass.
+- `url` expires (60 minutes on S3); never store it, read the list again. Only the storage key is saved.
+- Files: stored in `portfolio/` before the row is saved. If the save fails or the limit is reached under the lock,
+  the stored file is deleted again. On delete, the row goes first and the file only after the commit; if the file
+  delete fails, the photo is still gone and the log line has only the photo id (the file stays as an orphan).
+- 401 without a valid token and 403 (no `code`) for another role on POST and DELETE.
+
 ### Packages (SMW-109)
 
 | Endpoint | Who | Success |
@@ -580,6 +619,45 @@ names). Everything else is the same.
 - No notifications or messages yet: the vendor sees new requests only on the bookings page.
 - No payment, so nothing becomes `CONFIRMED` and no package gets `locked`.
 - Old bookings are never deleted or expired.
+
+### Wedding gallery: couple side (SMW-137)
+
+Couples only (401 without a valid token, 403 for another role). Codes are in the error table.
+
+| Endpoint | Answer |
+|---|---|
+| GET `/api/v1/couple/gallery/post` | 200 `{postId, canPost, blockedReason, published, submission, unusedPhotos}`; `postId` (for the public link) is null until a version is approved |
+| PUT `/api/v1/couple/gallery/post` `{style, story, photoIds}` | 200, the same shape |
+| DELETE `/api/v1/couple/gallery/post` | 204, 404 without a post |
+| POST `/api/v1/couple/gallery/photos` (multipart `file`) | 201 `{id, url}` |
+| DELETE `/api/v1/couple/gallery/photos/{id}` | 204, 404 |
+
+- One post per couple. Every save makes a new version that waits for an admin; `published` stays public
+  until an admin approves a newer one. `submission` is the version that is waiting or rejected.
+- Upload photos one at a time, then send their ids in order (1 to 10, the first is the cover).
+- A couple can store 20 photos. Uploads that were never saved count too; `unusedPhotos` lists them, so they can
+  be used or deleted.
+- Names, wedding date and district are copied from the account when the couple saves.
+- Posting and editing need a `PENDING`, `ACCEPTED`, `CONFIRMED` or `COMPLETED` booking. If it's cancelled
+  later, the published post stays public.
+- A save deletes uploaded photos that no version uses. Files are deleted only after the database commit.
+
+### Wedding gallery: admin review and public pages (SMW-137)
+
+| Endpoint | Who | Answer |
+|---|---|---|
+| GET `/api/v1/admin/gallery/submissions?status=&page=&size=` | admin | 200, a page, newest first; without `status` all of them |
+| GET `/api/v1/admin/gallery/submissions/{id}` | admin | 200 `{submission, reviewedAt, published}`, 404 |
+| POST `/api/v1/admin/gallery/submissions/{id}/approve` | admin | 200, the same shape, 404, 409 |
+| POST `/api/v1/admin/gallery/submissions/{id}/reject` `{reason}` | admin | 200, the same shape, 400, 404, 409 |
+| GET `/api/v1/gallery/posts?page=&size=` | everyone | 200, a page of `{id, brideName, groomName, weddingDate, district, style, coverUrl}`, latest approval first |
+| GET `/api/v1/gallery/posts/{id}` | everyone | 200, the same without `coverUrl`, plus `story` and `photoUrls` (the first is the cover); 404 |
+
+- The public endpoints return approved content only. A waiting or rejected version is never there.
+- Every couple save has a new submission id. The old id is 404, so an admin can't approve something they haven't seen.
+- `published` is the public version to compare an edit with; null when there is none.
+- Approving an edit replaces the public version and deletes the photos only the old one used. Rejecting changes
+  nothing public. `reason` is required (up to 500 characters), and the couple sees it.
 
 ## Tests
 

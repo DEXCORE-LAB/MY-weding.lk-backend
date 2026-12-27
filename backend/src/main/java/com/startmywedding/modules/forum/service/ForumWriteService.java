@@ -95,8 +95,9 @@ public class ForumWriteService {
 
     public ForumPostDetailResponse updatePost(AuthenticatedUser user, String id, UpdateForumPostRequest request) {
         writerRole(user);
-        requireAuthor(user, queryService.findPost(id).getAuthorId(), NOT_YOUR_POST);
+        requireAuthor(user, queryService.findPostFor(id, user.id()).getAuthorId(), NOT_YOUR_POST);
 
+        // hiddenAt isn't touched, so a hidden post stays hidden
         Update update = new Update().set("title", cleanTitle(request.title())).set("body", cleanBody(request.body()));
         ForumPost updated = edit(id, update, ForumPost.class);
         if (updated == null) {
@@ -106,23 +107,27 @@ public class ForumWriteService {
         return queryService.toDetail(updated, user.id());
     }
 
-    // Permanent. The post goes first: a late reply or vote then finds no post and removes itself
     public void deletePost(AuthenticatedUser user, String id) {
         writerRole(user);
-        requireAuthor(user, queryService.findPost(id).getAuthorId(), NOT_YOUR_POST);
+        requireAuthor(user, queryService.findPostFor(id, user.id()).getAuthorId(), NOT_YOUR_POST);
+        removePost(id, user.id());
+    }
 
+    // Permanent; also used by ForumAdminService, so the caller checks who may do it.
+    // The post goes first: a late reply or vote then finds no post and removes itself
+    void removePost(String id, Long userId) {
         ForumPost removed = mongoTemplate.findAndRemove(byId(id), ForumPost.class);
         if (removed == null) {
             throw new ResourceNotFoundException(ForumQueryService.POST_NOT_FOUND);
         }
         long comments = commentRepository.deleteByPostId(id);
         long votes = voteRepository.deleteByPostId(id);
-        log.info("Forum post {} deleted by user {} with {} comments and {} votes", id, user.id(), comments, votes);
+        log.info("Forum post {} deleted by user {} with {} comments and {} votes", id, userId, comments, votes);
     }
 
     public ForumCommentResponse addComment(AuthenticatedUser user, String postId, CreateForumCommentRequest request) {
         ForumAuthorRole role = writerRole(user);
-        queryService.findPost(postId);
+        queryService.requireOpenPost(postId, user.id());
 
         ForumComment comment = new ForumComment();
         comment.setPostId(postId);
@@ -144,7 +149,9 @@ public class ForumWriteService {
 
     public ForumCommentResponse updateComment(AuthenticatedUser user, String id, UpdateForumCommentRequest request) {
         writerRole(user);
-        requireAuthor(user, queryService.findComment(id).getAuthorId(), NOT_YOUR_COMMENT);
+        ForumComment comment = queryService.findComment(id);
+        queryService.requireOpenPost(comment.getPostId(), user.id());
+        requireAuthor(user, comment.getAuthorId(), NOT_YOUR_COMMENT);
 
         ForumComment updated = edit(id, new Update().set("body", request.body().strip()), ForumComment.class);
         if (updated == null) {
@@ -157,14 +164,18 @@ public class ForumWriteService {
     public void deleteComment(AuthenticatedUser user, String id) {
         writerRole(user);
         requireAuthor(user, queryService.findComment(id).getAuthorId(), NOT_YOUR_COMMENT);
+        removeComment(id, user.id());
+    }
 
+    // Permanent; also used by ForumAdminService, so the caller checks who may do it
+    void removeComment(String id, Long userId) {
         // Only one request can remove it, so a double click lowers the count once
         ForumComment removed = mongoTemplate.findAndRemove(byId(id), ForumComment.class);
         if (removed == null) {
             throw new ResourceNotFoundException(ForumQueryService.COMMENT_NOT_FOUND);
         }
         mongoTemplate.updateFirst(byId(removed.getPostId()), new Update().inc("replyCount", -1), ForumPost.class);
-        log.info("Forum comment {} deleted by user {}", id, user.id());
+        log.info("Forum comment {} deleted by user {}", id, userId);
     }
 
     // One vote per user per post; a new value replaces the old one
@@ -173,7 +184,7 @@ public class ForumWriteService {
         if (value != 1 && value != -1) {
             throw new BadRequestException(BAD_VOTE);
         }
-        queryService.findPost(postId);
+        queryService.requireOpenPost(postId, user.id());
 
         int oldValue = upsertVote(postId, user.id(), value);
         int score = addToScore(postId, value - oldValue);
@@ -184,7 +195,7 @@ public class ForumWriteService {
     // No vote is fine (still 204)
     public void removeVote(AuthenticatedUser user, String postId) {
         writerRole(user);
-        queryService.findPost(postId);
+        queryService.requireOpenPost(postId, user.id());
 
         ForumVote removed = mongoTemplate.findAndRemove(voteQuery(postId, user.id()), ForumVote.class);
         if (removed != null) {
@@ -207,6 +218,7 @@ public class ForumWriteService {
         }
     }
 
+    // By id only, hidden or not: when no post is found, all its votes are deleted
     private int addToScore(String postId, int delta) {
         ForumPost post = mongoTemplate.findAndModify(byId(postId), new Update().inc("voteScore", delta),
                 FindAndModifyOptions.options().returnNew(true), ForumPost.class);
