@@ -40,6 +40,7 @@ erDiagram
 | id | BIGINT | PK |
 | couple_user_id | BIGINT | NOT NULL, FK users, ON DELETE CASCADE, indexed |
 | name | VARCHAR(100) | NOT NULL, e.g. "Perera family" |
+| type | VARCHAR(10) | NOT NULL, default HOUSEHOLD. HOUSEHOLD, FRIEND or OTHER (SMW-159). FRIEND and OTHER hold exactly one guest |
 | side | VARCHAR(10) | NOT NULL, BRIDE, GROOM or BOTH |
 | contact_email | VARCHAR(255) | Nullable, where the invitation email goes |
 | contact_phone | VARCHAR(20) | Nullable, for WhatsApp / calls |
@@ -187,29 +188,39 @@ unknown id. The RSVP endpoints are public: `/api/v1/rsvp/**` is in `PublicEndpoi
 | POST `/api/v1/couple/households` | 201 | 400 |
 | GET `/api/v1/couple/households/{id}` | 200 | 404 |
 | PUT `/api/v1/couple/households/{id}` | 200 (full replace) | 400, 404 |
-| DELETE `/api/v1/couple/households/{id}` | 204 (guests and invitation go too) | 404 |
+| DELETE `/api/v1/couple/households/{id}` | 204 (guests and invitation go too; also deletes a friend) | 404 |
+| POST `/api/v1/couple/single-guests` | 201, a friend or other guest without a family (SMW-159) | 400 |
+| PUT `/api/v1/couple/single-guests/{householdId}` | 200 (full replace; FRIEND and OTHER can be swapped) | 400, 404 (also for a real household) |
 | GET `/api/v1/couple/guests?search=&side=&rsvpStatus=&householdId=&page=0&size=20` | 200 `PageResponse`, by household name then guest name | 400, 404 (householdId) |
 | POST `/api/v1/couple/guests` | 201 | 400, 404 (household) |
 | GET `/api/v1/couple/guests/{id}` | 200 | 404 |
 | PUT `/api/v1/couple/guests/{id}` | 200 (full replace; can move to another household) | 400, 404 |
 | DELETE `/api/v1/couple/guests/{id}` | 204 | 404 |
-| GET `/api/v1/couple/guests/summary` | 200 `{totalGuests, accepted, declined, maybe, pending, peopleComing, households}` | |
+| GET `/api/v1/couple/guests/summary` | 200 `{totalGuests, accepted, declined, maybe, pending, peopleComing, households, friends, others, totalChairs}` | |
+| PUT `/api/v1/couple/guests/chairs` | 200 `{totalChairs}`; `null` removes it (SMW-159) | 400 (not a whole number from 1 to 5000) |
 | POST `/api/v1/couple/households/{id}/rsvp-link` | 200 `{url, deadline}`; first call creates the invitation, later calls replace the token | 404 |
 | GET `/api/v1/couple/households/{id}/rsvp-link` | 200 `{url, deadline}` | 404 (household, or no link yet) |
 | PUT `/api/v1/couple/households/{id}/rsvp-deadline` | 200 `{url, deadline}`; `null` removes it | 400, 404 (household, or no link yet) |
-| GET `/api/v1/couple/rsvps` | 200, list by household name, each `{householdId, householdName, hasLink, deadline, lastRespondedAt, message, guests[{id, fullName, rsvpStatus, rsvpUpdatedBy}]}` | |
+| GET `/api/v1/couple/rsvps` | 200, list by household name, each `{householdId, householdName, type, hasLink, deadline, lastRespondedAt, message, guests[{id, fullName, rsvpStatus, rsvpUpdatedBy}]}` | |
 | GET `/api/v1/rsvp/{token}` | 200 `{householdName, guests[{id, fullName, rsvpStatus}], message, deadline, open, brideName, groomName, weddingDate, venueName, lastRespondedAt}` | 404 |
 | PUT `/api/v1/rsvp/{token}` | 200, same shape as GET | 400, 404 |
 
 ### Rules
 
-- `search` looks in name, phone and email, ignoring case. `%` and `_` are matched as text (escaped
+- `search` looks in the guest's name only (since SMW-159), ignoring case. `%` and `_` are matched as text (escaped
   with `!`, because MySQL treats backslashes specially).
 - Guest `rsvpStatus` is required on POST and PUT, so a PUT never resets an answer by accident. A
   real status change sets `rsvp_updated_by` (COUPLE from the guest list, GUEST through the link)
   and `rsvp_updated_at`. Sending the same status keeps the earlier values.
 - `tableLabel` is only accepted with ACCEPTED. When a guest stops being ACCEPTED through the link,
   the table is cleared in the same update (`chk_guest_table`).
+- Friends and others (SMW-159) are a household with `type` FRIEND or OTHER and one guest, saved together by
+  `SingleGuestService`. Email and phone are on the household, so the link and RSVP work like for a family. They
+  are changed only through `/couple/single-guests`: the household PUT and the guest POST, PUT and DELETE answer
+  `SINGLE_GUEST_ONLY`. A household never becomes a friend, or the other way round.
+- In the summary, `households` counts only type HOUSEHOLD; `friends` and `others` are separate.
+- `totalChairs` is typed in by the couple and saved in `guest_settings` (one row per couple). It is null in the
+  summary until then.
 - `peopleComing` equals `accepted` while there are no plus-ones.
 - The link is `${app.frontend-url}/rsvp/<token>`. The token is created as in section 3. A new link
   keeps the deadline and the status (DRAFT); the old link returns 404 at once.
@@ -236,6 +247,7 @@ unknown id. The RSVP endpoints are public: `/api/v1/rsvp/**` is in `PublicEndpoi
 | Code | Status | When |
 |---|---|---|
 | `GUEST_TABLE_NEEDS_ACCEPTED` | 400 | `tableLabel` sent while `rsvpStatus` isn't ACCEPTED |
+| `SINGLE_GUEST_ONLY` | 400 | a friend or other guest changed through the household or guest endpoints |
 | `RSVP_DEADLINE_IN_PAST` | 400 | the couple sets a deadline before today (Asia/Colombo) |
 | `RSVP_CLOSED` | 400 | PUT `/rsvp/{token}` after the deadline |
 | `RSVP_UNKNOWN_GUEST` | 400 | an answer for a guest who isn't in this household |
@@ -249,7 +261,7 @@ Validation errors are 400 with `fieldErrors`.
 - Couples who signed up before SMW-94 have no bride and groom names, so both are null.
 - No invitation emails: the couple copies the link, and `status` stays DRAFT.
 - No rate limiting on `/api/v1/rsvp/**` yet (SMW-106).
-- `tableLabel` is free text; table and chair counts from the reception hall vendor come later.
+- `tableLabel` is free text; table counts from the reception hall vendor come later.
 - Two family members answering at the same time: the last answer wins.
 - No plus-ones (Sprint 1 decision).
 - The summary has no `householdsResponded`: the RSVP page counts it from `/couple/rsvps`.
