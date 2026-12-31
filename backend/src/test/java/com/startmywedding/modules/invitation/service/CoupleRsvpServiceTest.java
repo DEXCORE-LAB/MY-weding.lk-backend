@@ -14,6 +14,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import com.startmywedding.modules.guest.entity.HouseholdType;
 import com.startmywedding.modules.guest.entity.RsvpStatus;
 import com.startmywedding.modules.guest.entity.RsvpUpdatedBy;
 import com.startmywedding.modules.guest.service.GuestDirectory;
@@ -52,9 +53,9 @@ class CoupleRsvpServiceTest {
     @Test
     void eachHouseholdGetsItsOwnInvitationAndTheOrderStays() {
         when(guestDirectory.findHouseholdReplies(COUPLE_ID)).thenReturn(List.of(
-                new HouseholdReplies(5L, "Perera family", List.of(
+                new HouseholdReplies(5L, "Perera family", HouseholdType.HOUSEHOLD, List.of(
                         new HouseholdReplies.Guest(1L, "Nimal", RsvpStatus.DECLINED, RsvpUpdatedBy.GUEST))),
-                new HouseholdReplies(6L, "Silva family", List.of())));
+                new HouseholdReplies(6L, "Kasun Silva", HouseholdType.FRIEND, List.of())));
         Invitation invitation = new Invitation();
         invitation.setHouseholdId(5L);
         invitation.setToken("AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_abcde");
@@ -64,9 +65,10 @@ class CoupleRsvpServiceTest {
         when(invitationRepository.findByHouseholdIdIn(List.of(5L, 6L))).thenReturn(List.of(invitation));
 
         assertThat(service.list(COUPLE_ID)).containsExactly(
-                new HouseholdRsvpResponse(5L, "Perera family", true, LocalDate.of(2027, 2, 1), REPLIED_AT,
+                new HouseholdRsvpResponse(5L, "Perera family", HouseholdType.HOUSEHOLD, true,
+                        LocalDate.of(2027, 2, 1), REPLIED_AT,
                         "Sorry, we are abroad", List.of(new HouseholdRsvpResponse.Guest(1L, "Nimal",
                                 RsvpStatus.DECLINED, RsvpUpdatedBy.GUEST))),
-                new HouseholdRsvpResponse(6L, "Silva family", false, null, null, null, List.of()));
+                new HouseholdRsvpResponse(6L, "Kasun Silva", HouseholdType.FRIEND, false, null, null, null, List.of()));
     }
 }

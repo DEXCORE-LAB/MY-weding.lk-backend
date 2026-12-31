@@ -222,7 +222,7 @@ class CoupleRsvpApiIntegrationTest {
 
         list(couple)
                 // Exactly these fields: a new one has to be added here on purpose
-                .andExpect(jsonPath("$[0].keys()", containsInAnyOrder("householdId", "householdName", "hasLink",
+                .andExpect(jsonPath("$[0].keys()", containsInAnyOrder("householdId", "householdName", "type", "hasLink",
                         "deadline", "lastRespondedAt", "message", "guests")))
                 .andExpect(jsonPath("$[0].guests[0].keys()",
                         containsInAnyOrder("id", "fullName", "rsvpStatus", "rsvpUpdatedBy")))

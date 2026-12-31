@@ -25,6 +25,7 @@ import com.startmywedding.common.security.JwtService;
 import com.startmywedding.common.security.Role;
 import com.startmywedding.common.security.SecurityConfig;
 import com.startmywedding.common.security.SecurityErrorHandler;
+import com.startmywedding.modules.guest.entity.HouseholdType;
 import com.startmywedding.modules.guest.entity.RsvpStatus;
 import com.startmywedding.modules.guest.entity.RsvpUpdatedBy;
 import com.startmywedding.modules.invitation.dto.response.HouseholdRsvpResponse;
@@ -64,7 +65,7 @@ class CoupleRsvpControllerTest {
     @Test
     void coupleGetsTheirHouseholds() throws Exception {
         when(coupleRsvpService.list(COUPLE_ID)).thenReturn(List.of(new HouseholdRsvpResponse(5L, "Perera family",
-                true, LocalDate.of(2027, 2, 1), Instant.parse("2026-12-22T09:30:00Z"), "See you there!",
+                HouseholdType.HOUSEHOLD, true, LocalDate.of(2027, 2, 1), Instant.parse("2026-12-22T09:30:00Z"), "See you there!",
                 List.of(new HouseholdRsvpResponse.Guest(1L, "Nimal", RsvpStatus.ACCEPTED, RsvpUpdatedBy.GUEST)))));
 
         mockMvc.perform(get(URL).header(HttpHeaders.AUTHORIZATION, bearer(Role.COUPLE)))

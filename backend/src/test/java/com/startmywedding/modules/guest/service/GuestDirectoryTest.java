@@ -19,6 +19,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import com.startmywedding.modules.guest.entity.Guest;
 import com.startmywedding.modules.guest.entity.GuestSide;
 import com.startmywedding.modules.guest.entity.Household;
+import com.startmywedding.modules.guest.entity.HouseholdType;
 import com.startmywedding.modules.guest.entity.RsvpStatus;
 import com.startmywedding.modules.guest.entity.RsvpUpdatedBy;
 import com.startmywedding.modules.guest.repository.GuestRepository;
@@ -92,7 +93,8 @@ class GuestDirectoryTest {
     @Test
     void householdRepliesKeepTheOrderAndIncludeHouseholdsWithoutGuests() {
         Household perera = household(5L, "Perera family");
-        Household silva = household(6L, "Silva family");
+        Household silva = household(6L, "Kasun Silva");
+        silva.setType(HouseholdType.FRIEND);
         Guest nimal = guest(1L, "Nimal", RsvpStatus.ACCEPTED, "Table 7");
         nimal.setHousehold(perera);
         nimal.setRsvpUpdatedBy(RsvpUpdatedBy.COUPLE);
@@ -100,9 +102,9 @@ class GuestDirectoryTest {
         when(householdRepository.findByCoupleUserIdOrderByNameAscIdAsc(7L)).thenReturn(List.of(perera, silva));
 
         assertThat(directory.findHouseholdReplies(7L)).containsExactly(
-                new HouseholdReplies(5L, "Perera family", List.of(new HouseholdReplies.Guest(1L, "Nimal",
+                new HouseholdReplies(5L, "Perera family", HouseholdType.HOUSEHOLD, List.of(new HouseholdReplies.Guest(1L, "Nimal",
                         RsvpStatus.ACCEPTED, RsvpUpdatedBy.COUPLE))),
-                new HouseholdReplies(6L, "Silva family", List.of()));
+                new HouseholdReplies(6L, "Kasun Silva", HouseholdType.FRIEND, List.of()));
     }
 
     @Test

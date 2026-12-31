@@ -41,9 +41,11 @@ import com.startmywedding.modules.guest.dto.request.GuestRequest;
 import com.startmywedding.modules.guest.dto.response.GuestResponse;
 import com.startmywedding.modules.guest.dto.response.GuestSummaryResponse;
 import com.startmywedding.modules.guest.entity.GuestSide;
+import com.startmywedding.modules.guest.entity.HouseholdType;
 import com.startmywedding.modules.guest.entity.RsvpStatus;
 import com.startmywedding.modules.guest.service.GuestErrorCodes;
 import com.startmywedding.modules.guest.service.GuestService;
+import com.startmywedding.modules.guest.service.GuestSettingsService;
 import com.startmywedding.modules.guest.service.GuestSummaryService;
 
 // Real security rules and validation, mocked service, no database
@@ -68,6 +70,9 @@ class GuestControllerTest {
 
     @MockitoBean
     private GuestSummaryService summaryService;
+
+    @MockitoBean
+    private GuestSettingsService settingsService;
 
     static Stream<MockHttpServletRequestBuilder> allEndpoints() {
         return Stream.of(
@@ -126,7 +131,7 @@ class GuestControllerTest {
 
     @Test
     void summaryIsNotReadAsAnId() throws Exception {
-        when(summaryService.summary(COUPLE_ID)).thenReturn(new GuestSummaryResponse(10, 4, 2, 1, 3, 4, 3));
+        when(summaryService.summary(COUPLE_ID)).thenReturn(new GuestSummaryResponse(10, 4, 2, 1, 3, 4, 3, 0, 0, null));
 
         mockMvc.perform(get(URL + "/summary").header(HttpHeaders.AUTHORIZATION, couple()))
                 .andExpect(status().isOk())
@@ -240,7 +245,7 @@ class GuestControllerTest {
     }
 
     private static GuestResponse response() {
-        return new GuestResponse(12L, 5L, "Perera family", "Nimal Perera", null, null, GuestSide.BRIDE,
+        return new GuestResponse(12L, 5L, "Perera family", HouseholdType.HOUSEHOLD, "Nimal Perera", null, null, GuestSide.BRIDE,
                 RsvpStatus.PENDING, null, null, null);
     }
 
