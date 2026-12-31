@@ -12,6 +12,7 @@ public final class HouseholdMapper {
         return new HouseholdResponse(
                 household.getId(),
                 household.getName(),
+                household.getType(),
                 household.getSide(),
                 household.getContactEmail(),
                 household.getContactPhone(),

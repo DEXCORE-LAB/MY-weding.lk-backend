@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 
+import com.startmywedding.modules.guest.entity.HouseholdType;
 import com.startmywedding.modules.guest.entity.RsvpStatus;
 import com.startmywedding.modules.guest.entity.RsvpUpdatedBy;
 
@@ -13,6 +14,9 @@ import io.swagger.v3.oas.annotations.media.Schema;
 public record HouseholdRsvpResponse(
         Long householdId,
         String householdName,
+
+        @Schema(description = "FRIEND and OTHER always have exactly one guest")
+        HouseholdType type,
 
         @Schema(description = "False until the couple makes a link")
         boolean hasLink,

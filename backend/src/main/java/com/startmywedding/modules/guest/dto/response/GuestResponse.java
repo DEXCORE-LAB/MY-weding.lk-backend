@@ -3,6 +3,7 @@ package com.startmywedding.modules.guest.dto.response;
 import java.time.Instant;
 
 import com.startmywedding.modules.guest.entity.GuestSide;
+import com.startmywedding.modules.guest.entity.HouseholdType;
 import com.startmywedding.modules.guest.entity.RsvpStatus;
 import com.startmywedding.modules.guest.entity.RsvpUpdatedBy;
 
@@ -11,6 +12,7 @@ public record GuestResponse(
         Long id,
         Long householdId,
         String householdName,
+        HouseholdType householdType,
         String fullName,
         String phone,
         String email,

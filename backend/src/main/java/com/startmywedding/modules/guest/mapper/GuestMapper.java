@@ -14,6 +14,7 @@ public final class GuestMapper {
                 guest.getId(),
                 guest.getHousehold().getId(),
                 guest.getHousehold().getName(),
+                guest.getHousehold().getType(),
                 guest.getFullName(),
                 guest.getPhone(),
                 guest.getEmail(),

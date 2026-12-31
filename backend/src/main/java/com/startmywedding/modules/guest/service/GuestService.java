@@ -75,9 +75,11 @@ public class GuestService {
     }
 
     public GuestResponse create(Long coupleUserId, GuestRequest request) {
-        checkTableRule(request);
+        checkTableRule(request.rsvpStatus(), request.tableLabel());
+        Household household = findOwnedHousehold(coupleUserId, request.householdId());
+        checkNotSingleGuest(household);
         Guest guest = new Guest();
-        applyFields(guest, findOwnedHousehold(coupleUserId, request.householdId()), request);
+        applyFields(guest, household, request);
 
         Guest saved = saveCheckingHousehold(guest);
         log.info("Couple {} added guest {} to household {}", coupleUserId, saved.getId(), request.householdId());
@@ -87,8 +89,12 @@ public class GuestService {
     // Full replace, like task PUT
     public GuestResponse update(Long coupleUserId, Long guestId, GuestRequest request) {
         Guest guest = findOwned(coupleUserId, guestId);
-        checkTableRule(request);
-        applyFields(guest, findOwnedHousehold(coupleUserId, request.householdId()), request);
+        checkTableRule(request.rsvpStatus(), request.tableLabel());
+        Household household = findOwnedHousehold(coupleUserId, request.householdId());
+        // Neither out of a friend's household nor into one
+        checkNotSingleGuest(guest.getHousehold());
+        checkNotSingleGuest(household);
+        applyFields(guest, household, request);
 
         Guest saved = saveCheckingHousehold(guest);
         log.info("Couple {} updated guest {}", coupleUserId, guestId);
@@ -96,7 +102,10 @@ public class GuestService {
     }
 
     public void delete(Long coupleUserId, Long guestId) {
-        guestRepository.delete(findOwned(coupleUserId, guestId));
+        Guest guest = findOwned(coupleUserId, guestId);
+        // DELETE /couple/households/{id} deletes a friend, so no empty household stays behind
+        checkNotSingleGuest(guest.getHousehold());
+        guestRepository.delete(guest);
         log.info("Couple {} deleted guest {}", coupleUserId, guestId);
     }
 
@@ -115,9 +124,17 @@ public class GuestService {
         return pattern.append('%').toString();
     }
 
-    private static void checkTableRule(GuestRequest request) {
-        boolean hasTable = request.tableLabel() != null && !request.tableLabel().isBlank();
-        if (hasTable && request.rsvpStatus() != RsvpStatus.ACCEPTED) {
+    // A friend or other guest is changed through SingleGuestService only (SMW-159)
+    static void checkNotSingleGuest(Household household) {
+        if (household.getType().isSingleGuest()) {
+            throw new BadRequestException(GuestErrorCodes.SINGLE_GUEST_ONLY_MESSAGE,
+                    GuestErrorCodes.SINGLE_GUEST_ONLY);
+        }
+    }
+
+    static void checkTableRule(RsvpStatus status, String tableLabel) {
+        boolean hasTable = tableLabel != null && !tableLabel.isBlank();
+        if (hasTable && status != RsvpStatus.ACCEPTED) {
             throw new BadRequestException(GuestErrorCodes.TABLE_NEEDS_ACCEPTED_MESSAGE,
                     GuestErrorCodes.GUEST_TABLE_NEEDS_ACCEPTED);
         }
@@ -130,11 +147,15 @@ public class GuestService {
         guest.setEmail(HouseholdService.blankToNull(request.email()));
         guest.setSide(request.side());
         guest.setTableLabel(HouseholdService.blankToNull(request.tableLabel()));
-        // Only a real change counts as the couple's answer (a new guest starts as PENDING)
-        if (guest.getRsvpStatus() != request.rsvpStatus()) {
-            guest.setRsvpStatus(request.rsvpStatus());
+        applyAnswer(guest, request.rsvpStatus(), Instant.now(clock));
+    }
+
+    // Only a real change counts as the couple's answer (a new guest starts as PENDING)
+    static void applyAnswer(Guest guest, RsvpStatus status, Instant now) {
+        if (guest.getRsvpStatus() != status) {
+            guest.setRsvpStatus(status);
             guest.setRsvpUpdatedBy(RsvpUpdatedBy.COUPLE);
-            guest.setRsvpUpdatedAt(Instant.now(clock));
+            guest.setRsvpUpdatedAt(now);
         }
     }
 

@@ -30,6 +30,12 @@ public class Household extends BaseEntity {
     @Column(name = "name", nullable = false, length = 100)
     private String name;
 
+    // Column added by V202701011000__guest_add_household_type.sql
+    @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
+    @Column(name = "type", nullable = false, length = 10)
+    private HouseholdType type = HouseholdType.HOUSEHOLD;
+
     @Enumerated(EnumType.STRING)
     @JdbcTypeCode(SqlTypes.VARCHAR)
     @Column(name = "side", nullable = false, length = 10)
