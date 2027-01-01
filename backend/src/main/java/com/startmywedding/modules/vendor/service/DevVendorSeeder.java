@@ -46,6 +46,8 @@ public class DevVendorSeeder implements ApplicationRunner {
     private static final Logger log = LoggerFactory.getLogger(DevVendorSeeder.class);
 
     static final String DEMO_COUPLE_EMAIL = "demo.couple01@example.com";
+    static final String DEMO_BRIDE = "Demo Bride";
+    static final String DEMO_GROOM = "Demo Groom";
     private static final int MIN_PASSWORD_LENGTH = 8;
 
     private final UserService userService;
@@ -99,6 +101,7 @@ public class DevVendorSeeder implements ApplicationRunner {
         if (userService.existsByEmail(vendorEmail(1))) {
             markDemoAccountsVerified();
             addMissingDemoPhones();
+            addMissingCoupleNames();
             log.info("Demo vendors already exist, skipped");
             return;
         }
@@ -116,7 +119,8 @@ public class DevVendorSeeder implements ApplicationRunner {
 
         Map<String, VendorCategory> categories = categoryRepository.findAll().stream()
                 .collect(Collectors.toMap(VendorCategory::getCode, c -> c));
-        Long coupleId = userService.createUser(DEMO_COUPLE_EMAIL, password, "Demo Couple", null, Role.COUPLE).id();
+        Long coupleId = userService.createCouple(DEMO_COUPLE_EMAIL, password, DEMO_BRIDE, DEMO_GROOM, null,
+                Instant.now()).id();
         // Demo accounts skip the verify-email step (SMW-51)
         userService.markEmailVerified(coupleId);
 
@@ -157,6 +161,12 @@ public class DevVendorSeeder implements ApplicationRunner {
                     .filter(vendor -> vendor.getPhone() == null)
                     .ifPresent(vendor -> vendor.setPhone(demoPhone(number)));
         }
+    }
+
+    // A demo couple seeded before SMW-156 has no names, and the gallery needs them; a name set by hand stays
+    private void addMissingCoupleNames() {
+        userService.findAccountByEmail(DEMO_COUPLE_EMAIL)
+                .ifPresent(account -> userService.fillEmptyCoupleNames(account.id(), DEMO_BRIDE, DEMO_GROOM));
     }
 
     private Vendor createVendor(int number, DemoVendor demo, VendorStatus status,

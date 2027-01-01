@@ -196,6 +196,24 @@ public class UserService {
                         user -> new CoupleNames(user.getBrideName(), user.getGroomName())));
     }
 
+    /**
+     * Only for the demo couple in DevVendorSeeder (SMW-156): fills the empty names, one that is
+     * already there stays. Returns true if something changed; does nothing for other roles.
+     */
+    @Transactional
+    public boolean fillEmptyCoupleNames(Long userId, String brideName, String groomName) {
+        User user = userRepository.findWithLockById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+        boolean noBride = user.getBrideName() == null || user.getBrideName().isBlank();
+        boolean noGroom = user.getGroomName() == null || user.getGroomName().isBlank();
+        if (user.getRole() != Role.COUPLE || (!noBride && !noGroom)) {
+            return false;
+        }
+        user.setCoupleNames(noBride ? brideName : user.getBrideName(), noGroom ? groomName : user.getGroomName());
+        userRepository.save(user);
+        return true;
+    }
+
     // Names and roles for a list of users in one query, by user id (SMW-138). Unknown ids are left out.
     @Transactional(readOnly = true)
     public Map<Long, UserSummary> findSummaries(Collection<Long> ids) {
