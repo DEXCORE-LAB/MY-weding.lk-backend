@@ -17,11 +17,13 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import com.startmywedding.common.exception.BadRequestException;
 import com.startmywedding.common.exception.ResourceNotFoundException;
 import com.startmywedding.modules.guest.dto.request.HouseholdRequest;
 import com.startmywedding.modules.guest.dto.response.HouseholdResponse;
 import com.startmywedding.modules.guest.entity.GuestSide;
 import com.startmywedding.modules.guest.entity.Household;
+import com.startmywedding.modules.guest.entity.HouseholdType;
 import com.startmywedding.modules.guest.repository.GuestRepository;
 import com.startmywedding.modules.guest.repository.HouseholdGuestCount;
 import com.startmywedding.modules.guest.repository.HouseholdRepository;
@@ -89,6 +91,21 @@ class HouseholdServiceTest {
 
         verify(householdRepository, never()).save(any());
         verify(householdRepository, never()).delete(any());
+    }
+
+    @Test
+    void aFriendIsNotRenamedHereSoThePersonsNameStaysTheSame() {
+        Household friend = household(4L, "Kasun Silva");
+        friend.setType(HouseholdType.FRIEND);
+        when(householdRepository.findByIdAndCoupleUserId(4L, COUPLE_ID)).thenReturn(Optional.of(friend));
+
+        assertThatThrownBy(() -> service.update(COUPLE_ID, 4L,
+                new HouseholdRequest("Silva family", GuestSide.GROOM, null, null, null)))
+                .isInstanceOf(BadRequestException.class)
+                .extracting(e -> ((BadRequestException) e).getCode())
+                .isEqualTo(GuestErrorCodes.SINGLE_GUEST_ONLY);
+        assertThat(friend.getName()).isEqualTo("Kasun Silva");
+        verify(householdRepository, never()).save(any());
     }
 
     private static Household household(Long id, String name) {

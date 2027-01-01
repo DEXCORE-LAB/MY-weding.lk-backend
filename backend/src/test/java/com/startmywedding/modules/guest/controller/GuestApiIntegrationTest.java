@@ -43,6 +43,7 @@ import com.startmywedding.common.security.Role;
 import com.startmywedding.common.security.SecurityConfig;
 import com.startmywedding.common.security.SecurityErrorHandler;
 import com.startmywedding.modules.guest.service.GuestService;
+import com.startmywedding.modules.guest.service.GuestSettingsService;
 import com.startmywedding.modules.guest.service.GuestSummaryService;
 
 /**
@@ -52,7 +53,7 @@ import com.startmywedding.modules.guest.service.GuestSummaryService;
 @WebMvcTest(GuestController.class)
 @AutoConfigureDataJpa
 @Import({ SecurityConfig.class, JwtService.class, SecurityErrorHandler.class, JpaConfig.class, GuestService.class,
-        GuestSummaryService.class })
+        GuestSummaryService.class, GuestSettingsService.class })
 @TestPropertySource(properties = "jwt.secret=" + HouseholdControllerTest.TEST_SECRET)
 @Testcontainers(disabledWithoutDocker = true)
 class GuestApiIntegrationTest {
@@ -205,18 +206,19 @@ class GuestApiIntegrationTest {
     }
 
     @Test
-    void searchIgnoresCaseLooksInPhoneAndEmailAndTreatsWildcardsAsText() throws Exception {
+    void searchLooksInTheNameOnlyIgnoresCaseAndTreatsWildcardsAsText() throws Exception {
         long nimal = insertGuest(perera, "Nimal Perera", "BRIDE", "PENDING", null);
         jdbc.update("UPDATE guest SET phone = '+94771234567', email = 'nimal_p@example.com' WHERE id = ?", nimal);
         long percent = insertGuest(perera, "100% Kamal", "BRIDE", "PENDING", null);
         insertGuest(perera, "Sunil Silva", "BRIDE", "PENDING", null);
 
         list("search", "NIMAL").andExpect(jsonPath("$.content[*].id", contains((int) nimal)));
-        list("search", "7712345").andExpect(jsonPath("$.content[*].id", contains((int) nimal)));
-        list("search", "l_p@").andExpect(jsonPath("$.content[*].id", contains((int) nimal)));
+        // Phones and emails saved on guests are hidden now, so they don't match either (SMW-159)
+        list("search", "7712345").andExpect(jsonPath("$.totalElements").value(0));
+        list("search", "example.com").andExpect(jsonPath("$.totalElements").value(0));
         list("search", "%").andExpect(jsonPath("$.content[*].id", contains((int) percent)));
         // "_" alone would match every name if it weren't escaped
-        list("search", "_").andExpect(jsonPath("$.content[*].id", contains((int) nimal)));
+        list("search", "_").andExpect(jsonPath("$.totalElements").value(0));
         list("search", "   ").andExpect(jsonPath("$.totalElements").value(3));
     }
 

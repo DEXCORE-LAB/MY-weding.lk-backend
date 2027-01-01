@@ -18,11 +18,14 @@ import com.startmywedding.common.response.ErrorResponse;
 import com.startmywedding.common.response.PageResponse;
 import com.startmywedding.common.security.AuthenticatedUser;
 import com.startmywedding.modules.guest.dto.request.GuestRequest;
+import com.startmywedding.modules.guest.dto.request.TotalChairsRequest;
 import com.startmywedding.modules.guest.dto.response.GuestResponse;
 import com.startmywedding.modules.guest.dto.response.GuestSummaryResponse;
+import com.startmywedding.modules.guest.dto.response.TotalChairsResponse;
 import com.startmywedding.modules.guest.entity.GuestSide;
 import com.startmywedding.modules.guest.entity.RsvpStatus;
 import com.startmywedding.modules.guest.service.GuestService;
+import com.startmywedding.modules.guest.service.GuestSettingsService;
 import com.startmywedding.modules.guest.service.GuestSummaryService;
 
 import io.swagger.v3.oas.annotations.Operation;
@@ -52,14 +55,17 @@ public class GuestController {
 
     private final GuestService guestService;
     private final GuestSummaryService summaryService;
+    private final GuestSettingsService settingsService;
 
-    public GuestController(GuestService guestService, GuestSummaryService summaryService) {
+    public GuestController(GuestService guestService, GuestSummaryService summaryService,
+            GuestSettingsService settingsService) {
         this.guestService = guestService;
         this.summaryService = summaryService;
+        this.settingsService = settingsService;
     }
 
     @Operation(summary = "The couple's guests, by household name then guest name",
-            description = "Filters are optional and combine. search looks in name, phone and email, ignoring case.")
+            description = "Filters are optional and combine. search looks in the name, ignoring case.")
     @ApiResponse(responseCode = "200", description = "One page of guests")
     @ApiResponse(responseCode = "400", description = "Bad page, size, side, rsvpStatus or search",
             content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
@@ -67,7 +73,7 @@ public class GuestController {
             content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     @GetMapping
     public PageResponse<GuestResponse> list(
-            @Parameter(description = "Part of a name, phone or email; % and _ are matched as text")
+            @Parameter(description = "Part of a name; % and _ are matched as text")
             @RequestParam(name = "search", required = false) @Size(max = 100) String search,
             @Parameter(description = "BRIDE, GROOM or BOTH")
             @RequestParam(name = "side", required = false) GuestSide side,
@@ -85,11 +91,23 @@ public class GuestController {
 
     // A fixed path wins over /{id}, so "summary" is never read as an id
     @Operation(summary = "Guest counts for the dashboard",
-            description = "peopleComing equals accepted while there are no plus-ones. All zero for an empty list.")
+            description = "peopleComing equals accepted while there are no plus-ones. All zero for an empty list. "
+                    + "totalChairs is null until the couple saves it.")
     @ApiResponse(responseCode = "200", description = "The counts")
     @GetMapping("/summary")
     public GuestSummaryResponse summary(@AuthenticationPrincipal AuthenticatedUser user) {
         return summaryService.summary(user.id());
+    }
+
+    // Also a fixed path, so "chairs" is never read as an id
+    @Operation(summary = "Save the number of chairs in the hall", description = "null removes it.")
+    @ApiResponse(responseCode = "200", description = "Saved")
+    @ApiResponse(responseCode = "400", description = "Not a whole number from 1 to 5000",
+            content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+    @PutMapping("/chairs")
+    public TotalChairsResponse saveTotalChairs(@Valid @RequestBody TotalChairsRequest request,
+            @AuthenticationPrincipal AuthenticatedUser user) {
+        return settingsService.saveTotalChairs(user.id(), request);
     }
 
     @Operation(summary = "One of the couple's guests")
@@ -103,7 +121,7 @@ public class GuestController {
 
     @Operation(summary = "Add a guest to one of the couple's households")
     @ApiResponse(responseCode = "201", description = "Guest added")
-    @ApiResponse(responseCode = "400", description = "fieldErrors, or code GUEST_TABLE_NEEDS_ACCEPTED",
+    @ApiResponse(responseCode = "400", description = "fieldErrors, or code GUEST_TABLE_NEEDS_ACCEPTED or SINGLE_GUEST_ONLY",
             content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     @ApiResponse(responseCode = "404", description = "Household not found for this couple",
             content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
@@ -118,7 +136,7 @@ public class GuestController {
             description = "Replaces every field: phone, email or tableLabel left out are cleared. "
                     + "A changed rsvpStatus is recorded as the couple's change.")
     @ApiResponse(responseCode = "200", description = "Guest updated")
-    @ApiResponse(responseCode = "400", description = "fieldErrors, or code GUEST_TABLE_NEEDS_ACCEPTED",
+    @ApiResponse(responseCode = "400", description = "fieldErrors, or code GUEST_TABLE_NEEDS_ACCEPTED or SINGLE_GUEST_ONLY",
             content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     @ApiResponse(responseCode = "404", description = "Guest or household not found for this couple",
             content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
@@ -130,6 +148,8 @@ public class GuestController {
 
     @Operation(summary = "Delete a guest")
     @ApiResponse(responseCode = "204", description = "Guest deleted")
+    @ApiResponse(responseCode = "400", description = "Code SINGLE_GUEST_ONLY: delete a friend's household instead",
+            content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     @ApiResponse(responseCode = "404", description = "No such guest for this couple",
             content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     @DeleteMapping("/{id}")

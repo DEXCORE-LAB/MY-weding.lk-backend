@@ -49,7 +49,8 @@ public class HouseholdController {
         this.householdService = householdService;
     }
 
-    @Operation(summary = "The couple's households, by name", description = "Each with its number of guests.")
+    @Operation(summary = "The couple's households, by name",
+            description = "Each with its number of guests. Friends and others are in the list too, see type.")
     @ApiResponse(responseCode = "200", description = "All households")
     @GetMapping
     public List<HouseholdResponse> list(@AuthenticationPrincipal AuthenticatedUser user) {
@@ -79,7 +80,7 @@ public class HouseholdController {
     @Operation(summary = "Edit a household",
             description = "Replaces every field: contact details or notes left out are cleared. Guests keep their own side.")
     @ApiResponse(responseCode = "200", description = "Household updated")
-    @ApiResponse(responseCode = "400", description = "fieldErrors",
+    @ApiResponse(responseCode = "400", description = "fieldErrors, or code SINGLE_GUEST_ONLY for a friend or other guest",
             content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     @ApiResponse(responseCode = "404", description = "No such household for this couple",
             content = @Content(schema = @Schema(implementation = ErrorResponse.class)))

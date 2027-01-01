@@ -64,6 +64,8 @@ public class HouseholdService {
     // Full replace. Guests keep their own side; the UI only uses the household's side as a default.
     public HouseholdResponse update(Long coupleUserId, Long householdId, HouseholdRequest request) {
         Household household = findOwned(coupleUserId, householdId);
+        // Its name is also the person's name, so SingleGuestService changes both
+        GuestService.checkNotSingleGuest(household);
         applyFields(household, request);
 
         Household saved = householdRepository.save(household);
@@ -71,7 +73,7 @@ public class HouseholdService {
         return HouseholdMapper.toResponse(saved, guestRepository.countByHouseholdId(householdId));
     }
 
-    // The database deletes its guests and invitation too (ON DELETE CASCADE).
+    // Also how a friend is deleted. The database deletes its guests and invitation too (ON DELETE CASCADE).
     public void delete(Long coupleUserId, Long householdId) {
         householdRepository.delete(findOwned(coupleUserId, householdId));
         log.info("Couple {} deleted household {}", coupleUserId, householdId);

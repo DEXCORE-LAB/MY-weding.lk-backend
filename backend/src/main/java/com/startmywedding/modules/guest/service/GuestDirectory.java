@@ -63,7 +63,8 @@ public class GuestDirectory {
                                 g.getRsvpUpdatedBy()),
                         Collectors.toList())));
         return householdRepository.findByCoupleUserIdOrderByNameAscIdAsc(coupleUserId).stream()
-                .map(h -> new HouseholdReplies(h.getId(), h.getName(), guests.getOrDefault(h.getId(), List.of())))
+                .map(h -> new HouseholdReplies(h.getId(), h.getName(), h.getType(),
+                        guests.getOrDefault(h.getId(), List.of())))
                 .toList();
     }
 

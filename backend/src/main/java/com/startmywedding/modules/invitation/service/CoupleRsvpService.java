@@ -48,6 +48,7 @@ public class CoupleRsvpService {
         return new HouseholdRsvpResponse(
                 household.householdId(),
                 household.name(),
+                household.type(),
                 invitation != null,
                 invitation == null ? null : invitation.getRsvpDeadline(),
                 invitation == null ? null : invitation.getLastRespondedAt(),

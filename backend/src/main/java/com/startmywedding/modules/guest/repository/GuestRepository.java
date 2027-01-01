@@ -74,8 +74,7 @@ public interface GuestRepository extends JpaRepository<Guest, Long> {
               and (:householdId is null or h.id = :householdId)
               and (:side is null or g.side = :side)
               and (:status is null or g.rsvpStatus = :status)
-              and (:search is null or g.fullName like :search escape '!'
-                   or g.phone like :search escape '!' or g.email like :search escape '!')
+              and (:search is null or g.fullName like :search escape '!')
             order by h.name, g.fullName, g.id
             """, countQuery = """
             select count(g) from Guest g join g.household h
@@ -83,8 +82,7 @@ public interface GuestRepository extends JpaRepository<Guest, Long> {
               and (:householdId is null or h.id = :householdId)
               and (:side is null or g.side = :side)
               and (:status is null or g.rsvpStatus = :status)
-              and (:search is null or g.fullName like :search escape '!'
-                   or g.phone like :search escape '!' or g.email like :search escape '!')
+              and (:search is null or g.fullName like :search escape '!')
             """)
     Page<Guest> search(@Param("coupleUserId") Long coupleUserId, @Param("householdId") Long householdId,
             @Param("side") GuestSide side, @Param("status") RsvpStatus status, @Param("search") String search,

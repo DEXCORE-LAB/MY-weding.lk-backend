@@ -13,6 +13,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Optional;
 
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -28,6 +29,7 @@ import com.startmywedding.modules.guest.dto.request.GuestRequest;
 import com.startmywedding.modules.guest.entity.Guest;
 import com.startmywedding.modules.guest.entity.GuestSide;
 import com.startmywedding.modules.guest.entity.Household;
+import com.startmywedding.modules.guest.entity.HouseholdType;
 import com.startmywedding.modules.guest.entity.RsvpStatus;
 import com.startmywedding.modules.guest.entity.RsvpUpdatedBy;
 import com.startmywedding.modules.guest.repository.GuestRepository;
@@ -139,6 +141,45 @@ class GuestServiceTest {
         assertThat(response.rsvpUpdatedAt()).isEqualTo(NOW);
     }
 
+    // ---- Friends and others (SMW-159) ----
+
+    @ParameterizedTest
+    @EnumSource(value = HouseholdType.class, names = { "FRIEND", "OTHER" })
+    void aFriendsHouseholdNeverGetsAnotherGuest(HouseholdType type) {
+        givenHousehold().setType(type);
+
+        assertSingleGuestOnly(() -> service.create(COUPLE_ID, request(RsvpStatus.PENDING, null)));
+        verify(guestRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void aGuestCannotMoveIntoOrOutOfAFriendsHousehold() {
+        Household target = givenHousehold();
+        Household own = new Household();
+        own.setId(6L);
+        Guest guest = existingGuest(own, RsvpStatus.PENDING);
+
+        target.setType(HouseholdType.FRIEND);
+        assertSingleGuestOnly(() -> service.update(COUPLE_ID, 3L, request(RsvpStatus.PENDING, null)));
+
+        target.setType(HouseholdType.HOUSEHOLD);
+        own.setType(HouseholdType.OTHER);
+        assertSingleGuestOnly(() -> service.update(COUPLE_ID, 3L, request(RsvpStatus.PENDING, null)));
+
+        assertThat(guest.getHousehold()).isSameAs(own);
+        verify(guestRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void aFriendIsNotDeletedWithoutTheirHousehold() {
+        Household own = new Household();
+        own.setType(HouseholdType.FRIEND);
+        existingGuest(own, RsvpStatus.PENDING);
+
+        assertSingleGuestOnly(() -> service.delete(COUPLE_ID, 3L));
+        verify(guestRepository, never()).delete(any());
+    }
+
     // ---- Not found ----
 
     @Test
@@ -182,6 +223,13 @@ class GuestServiceTest {
 
         assertThatThrownBy(() -> service.create(COUPLE_ID, request(RsvpStatus.PENDING, null)))
                 .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    private static void assertSingleGuestOnly(ThrowingCallable call) {
+        assertThatThrownBy(call)
+                .isInstanceOf(BadRequestException.class)
+                .extracting(e -> ((BadRequestException) e).getCode())
+                .isEqualTo(GuestErrorCodes.SINGLE_GUEST_ONLY);
     }
 
     private Household givenHousehold() {

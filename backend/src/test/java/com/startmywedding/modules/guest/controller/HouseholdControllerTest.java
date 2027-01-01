@@ -39,6 +39,7 @@ import com.startmywedding.common.security.SecurityErrorHandler;
 import com.startmywedding.modules.guest.dto.request.HouseholdRequest;
 import com.startmywedding.modules.guest.dto.response.HouseholdResponse;
 import com.startmywedding.modules.guest.entity.GuestSide;
+import com.startmywedding.modules.guest.entity.HouseholdType;
 import com.startmywedding.modules.guest.service.GuestErrorCodes;
 import com.startmywedding.modules.guest.service.HouseholdService;
 
@@ -101,6 +102,7 @@ class HouseholdControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].id").value(12))
                 .andExpect(jsonPath("$[0].name").value("Perera family"))
+                .andExpect(jsonPath("$[0].type").value("HOUSEHOLD"))
                 .andExpect(jsonPath("$[0].side").value("BRIDE"))
                 .andExpect(jsonPath("$[0].guestCount").value(3));
     }
@@ -216,7 +218,7 @@ class HouseholdControllerTest {
     }
 
     private static HouseholdResponse response() {
-        return new HouseholdResponse(12L, "Perera family", GuestSide.BRIDE, null, null, null, 3);
+        return new HouseholdResponse(12L, "Perera family", HouseholdType.HOUSEHOLD, GuestSide.BRIDE, null, null, null, 3);
     }
 
     private String couple() {
