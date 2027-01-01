@@ -97,7 +97,9 @@ public class TaskController {
 
     @Operation(summary = "Edit a task",
             description = "Replaces title, categories, estimated cost and due date (a field left out is cleared). "
-                    + "displayOrder left out keeps its place. Status, package, price and external vendor never change here.")
+                    + "displayOrder left out keeps its place. Status, package, price and external vendor never change here. "
+                    + "The vendor category can't change on a default task or while the task has an active package, "
+                    + "so always send the saved one (leaving it out is a change too).")
     @ApiResponse(responseCode = "200", description = "Task updated")
     @ApiResponse(responseCode = "400",
             description = "fieldErrors, or code UNKNOWN_VENDOR_CATEGORY or TASK_CATEGORY_LOCKED",
