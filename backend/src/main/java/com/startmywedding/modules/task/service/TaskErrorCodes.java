@@ -9,10 +9,12 @@ public final class TaskErrorCodes {
     // Same code, clearer message while a booking request is open (LP, SMW-133)
     public static final String CANCEL_BOOKING_FIRST_MESSAGE = "Cancel the booking request first.";
 
-    // Changing the vendor category of a task with an active package
+    // Changing the vendor category of a task with an active package, or of a default task (SMW-143)
     public static final String TASK_CATEGORY_LOCKED = "TASK_CATEGORY_LOCKED";
     public static final String CATEGORY_LOCKED_MESSAGE =
             "The vendor category can't change while the task has a vendor package";
+    public static final String DEFAULT_CATEGORY_LOCKED_MESSAGE =
+            "The vendor category of a default task can't change. To change this, delete the task and add your own.";
 
     // Not in the active vendor categories
     public static final String UNKNOWN_VENDOR_CATEGORY = "UNKNOWN_VENDOR_CATEGORY";

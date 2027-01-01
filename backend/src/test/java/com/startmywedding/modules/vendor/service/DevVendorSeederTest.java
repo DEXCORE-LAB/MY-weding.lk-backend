@@ -29,6 +29,7 @@ import com.startmywedding.common.config.JpaConfig;
 import com.startmywedding.common.exception.ResourceNotFoundException;
 import com.startmywedding.common.security.Role;
 import com.startmywedding.common.response.PageResponse;
+import com.startmywedding.modules.user.dto.CoupleNames;
 import com.startmywedding.modules.user.entity.VendorAccountStatus;
 import com.startmywedding.modules.user.service.UserService;
 import com.startmywedding.modules.user.service.VendorAccountService;
@@ -207,6 +208,60 @@ class DevVendorSeederTest {
     }
 
     @Test
+    void newDemoCoupleHasBothNames() {
+        seeder(PASSWORD).run(null);
+        clear();
+
+        assertThat(coupleNames()).isEqualTo(new CoupleNames("Demo Bride", "Demo Groom"));
+    }
+
+    @Test
+    void demoCoupleSeededBeforeSmw156GetsNamesOnTheNextRun() {
+        seeder(PASSWORD).run(null);
+        // Like an old dev database: the couple exists without names
+        setCoupleNames(null, null);
+
+        seeder(PASSWORD).run(null);
+        clear();
+
+        assertThat(coupleNames()).isEqualTo(new CoupleNames("Demo Bride", "Demo Groom"));
+    }
+
+    @Test
+    void demoCoupleNamesSetByHandStay() {
+        seeder(PASSWORD).run(null);
+        setCoupleNames("Nimali", "Kasun");
+
+        seeder(PASSWORD).run(null);
+        clear();
+        assertThat(coupleNames()).isEqualTo(new CoupleNames("Nimali", "Kasun"));
+
+        // Only the empty one is filled
+        setCoupleNames("Nimali", null);
+        seeder(PASSWORD).run(null);
+        clear();
+        assertThat(coupleNames()).isEqualTo(new CoupleNames("Nimali", "Demo Groom"));
+    }
+
+    @Test
+    void nextRunDoesNotTouchACoupleThatHasNames() {
+        seeder(PASSWORD).run(null);
+        clear();
+        // Any save would move this date to now
+        entityManager.createNativeQuery("UPDATE users SET updated_at = '2026-01-01 00:00:00'").executeUpdate();
+        clear();
+
+        seeder(PASSWORD).run(null);
+        clear();
+
+        Number untouched = (Number) entityManager.createNativeQuery("""
+                SELECT COUNT(*) FROM users
+                WHERE email = 'demo.couple01@example.com' AND updated_at = '2026-01-01 00:00:00'
+                """).getSingleResult();
+        assertThat(untouched.intValue()).isEqualTo(1);
+    }
+
+    @Test
     void publicApiShowsTwentyFourApprovedDemoVendors() {
         seeder(PASSWORD).run(null);
         clear();
@@ -360,6 +415,20 @@ class DevVendorSeederTest {
 
     private boolean verified(String email) {
         return userService.getById(userService.findAccountByEmail(email).orElseThrow().id()).emailVerified();
+    }
+
+    private CoupleNames coupleNames() {
+        return userService.findCoupleNames(userService.findAccountByEmail("demo.couple01@example.com")
+                .orElseThrow().id()).orElseThrow();
+    }
+
+    // Straight in the table, like an old database or a developer would have it
+    private void setCoupleNames(String brideName, String groomName) {
+        clear();
+        entityManager.createNativeQuery("""
+                UPDATE users SET bride_name = :bride, groom_name = :groom WHERE email = 'demo.couple01@example.com'
+                """).setParameter("bride", brideName).setParameter("groom", groomName).executeUpdate();
+        clear();
     }
 
     private void clear() {

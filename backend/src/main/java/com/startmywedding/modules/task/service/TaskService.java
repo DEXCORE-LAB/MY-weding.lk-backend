@@ -86,6 +86,11 @@ public class TaskService {
         Task task = findOwned(coupleUserId, taskId);
 
         boolean categoryChanges = !Objects.equals(task.getVendorCategoryId(), request.vendorCategoryId());
+        // Compared with the saved category, so older tasks that were changed before can still be edited
+        if (categoryChanges && task.isDefaultTask()) {
+            throw new BadRequestException(TaskErrorCodes.DEFAULT_CATEGORY_LOCKED_MESSAGE,
+                    TaskErrorCodes.TASK_CATEGORY_LOCKED);
+        }
         if (categoryChanges && hasActivePackage(task)) {
             throw new BadRequestException(TaskErrorCodes.CATEGORY_LOCKED_MESSAGE, TaskErrorCodes.TASK_CATEGORY_LOCKED);
         }

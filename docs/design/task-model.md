@@ -424,7 +424,10 @@ Templates 1–23 come from the SMW-65 seed; SMW-107 adds the budget category cod
 - Category lock: changing `vendor_category_id` on a task with an active selected package gives
   400 `TASK_CATEGORY_LOCKED`. Sending the same value is fine. Leaving `vendorCategoryId` out of
   the PUT counts as a change (PUT replaces the field), so it's locked too (confirmed by LP, 13 Dec).
-  A CANCELLED task's category can be changed.
+  A CANCELLED task's category can be changed, if the couple added the task.
+- Default tasks (`is_default = TRUE`) keep their vendor category, also the ones without a vendor:
+  the same 400 `TASK_CATEGORY_LOCKED` with its own message (LP, SMW-143). The PUT is compared with
+  the saved category, so a default task changed before this rule can still be edited.
 - A package can only be selected if its vendor category matches the task's (all the checks are in
   section 3, "Package selection for booking").
 - A category that still has expenses can't be deleted: 400 `CATEGORY_HAS_EXPENSES` (move or
