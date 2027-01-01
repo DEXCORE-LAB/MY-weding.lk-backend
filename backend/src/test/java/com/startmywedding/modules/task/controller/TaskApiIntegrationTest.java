@@ -324,7 +324,8 @@ class TaskApiIntegrationTest {
 
         long mine = taskId(couple, "Book a reception hall");
         long myCategory = budgetCategoryId(couple, "Venue & reception");
-        update(mine, Map.of("title", "Book a reception hall", "budgetCategoryId", theirCategory))
+        update(mine, Map.of("title", "Book a reception hall", "vendorCategoryId", vendorCategoryId("RECEPTION_HALL"),
+                "budgetCategoryId", theirCategory))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.message").value("Budget category not found"));
         assertThat(taskRow(mine).get("budget_category_id")).isEqualTo(myCategory);
@@ -354,19 +355,20 @@ class TaskApiIntegrationTest {
 
     @Test
     void vendorCategoryIsLockedWhileThePackageIsActive() throws Exception {
-        long id = taskWithPackage("Book a photographer", "CONFIRMED");
+        long id = ownTaskWithPackage("Book a photographer for the homecoming", "CONFIRMED");
         long photographer = vendorCategoryId("PHOTOGRAPHER");
 
         update(id, Map.of("title", "Book a photographer", "vendorCategoryId", vendorCategoryId("VIDEOGRAPHER")))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value(TaskErrorCodes.TASK_CATEGORY_LOCKED));
+                .andExpect(jsonPath("$.code").value(TaskErrorCodes.TASK_CATEGORY_LOCKED))
+                .andExpect(jsonPath("$.message").value(TaskErrorCodes.CATEGORY_LOCKED_MESSAGE));
         // Leaving it out is a change too
         update(id, Map.of("title", "Book a photographer"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value(TaskErrorCodes.TASK_CATEGORY_LOCKED));
         Map<String, Object> row = taskRow(id);
         assertThat(row.get("vendor_category_id")).isEqualTo(photographer);
-        assertThat(row.get("title")).isEqualTo("Book a photographer");
+        assertThat(row.get("title")).isEqualTo("Book a photographer for the homecoming");
 
         update(id, Map.of("title", "Book the photographer", "vendorCategoryId", photographer))
                 .andExpect(status().isOk())
@@ -374,14 +376,73 @@ class TaskApiIntegrationTest {
     }
 
     @Test
-    void cancelledTaskWithPackageCanChangeCategory() throws Exception {
-        long id = taskWithPackage("Book a photographer", "CANCELLED");
+    void ownCancelledTaskWithPackageCanChangeCategory() throws Exception {
+        long id = ownTaskWithPackage("Book a photographer for the homecoming", "CANCELLED");
         long videographer = vendorCategoryId("VIDEOGRAPHER");
 
         update(id, Map.of("title", "Book a videographer", "vendorCategoryId", videographer))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.vendorCategoryId").value(videographer));
         assertThat(taskRow(id).get("vendor_category_id")).isEqualTo(videographer);
+    }
+
+    // ---- Default tasks keep their vendor category (SMW-143) ----
+
+    @Test
+    void defaultTaskCategoryCantChange() throws Exception {
+        createDefaults();
+        long florist = vendorCategoryId("FLORIST");
+        long photographer = taskId(couple, "Book a photographer");
+        long guestList = taskId(couple, "Prepare the guest list");
+
+        // Another category, none at all, and one on a default task without a vendor
+        assertDefaultCategoryLocked(photographer, Map.of("title", "Changed", "vendorCategoryId", florist));
+        assertDefaultCategoryLocked(photographer, Map.of("title", "Changed"));
+        assertDefaultCategoryLocked(guestList, Map.of("title", "Changed", "vendorCategoryId", florist));
+    }
+
+    @Test
+    void otherFieldsOfADefaultTaskCanChange() throws Exception {
+        createDefaults();
+        long id = taskId(couple, "Book a photographer");
+        long photographer = vendorCategoryId("PHOTOGRAPHER");
+        long decor = budgetCategoryId(couple, "Decoration & flowers");
+
+        update(id, Map.of("title", "Book our photographer", "vendorCategoryId", photographer,
+                "budgetCategoryId", decor, "estimatedCost", 90000, "dueDate", "2027-03-01"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("Book our photographer"))
+                .andExpect(jsonPath("$.vendorCategoryId").value(photographer))
+                .andExpect(jsonPath("$.budgetCategoryId").value(decor))
+                .andExpect(jsonPath("$.estimatedCost").value(90000))
+                .andExpect(jsonPath("$.dueDate").value("2027-03-01"));
+
+        // Without a vendor: leaving the category out is no change
+        update(taskId(couple, "Prepare the guest list"), Map.of("title", "Write the guest list"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("Write the guest list"));
+    }
+
+    @Test
+    void defaultTaskChangedBeforeTheRuleCanStillBeEdited() throws Exception {
+        createDefaults();
+        long id = taskId(couple, "Book a photographer");
+        long florist = vendorCategoryId("FLORIST");
+        jdbc.update("UPDATE task SET vendor_category_id = ? WHERE id = ?", florist, id);
+
+        update(id, Map.of("title", "Book the flowers", "vendorCategoryId", florist))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("Book the flowers"));
+    }
+
+    @Test
+    void ownTaskCategoryCanChange() throws Exception {
+        long florist = vendorCategoryId("FLORIST");
+        long id = createdId(Map.of("title", "Order the cake", "vendorCategoryId", vendorCategoryId("WEDDING_CAKE")));
+
+        update(id, Map.of("title", "Order the flowers", "vendorCategoryId", florist))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.vendorCategoryId").value(florist));
     }
 
     // Required by LP: PUT never touches package, price or status, even when the body sends them
@@ -464,11 +525,29 @@ class TaskApiIntegrationTest {
     // A default task with a real package row (vendor_package is on dev since SMW-60, no SN code needed)
     private long taskWithPackage(String title, String status) throws Exception {
         createDefaults();
-        long id = taskId(couple, title);
+        return withPackage(taskId(couple, title), status);
+    }
+
+    // The same on a photographer task the couple added
+    private long ownTaskWithPackage(String title, String status) throws Exception {
+        long id = createdId(Map.of("title", title, "vendorCategoryId", vendorCategoryId("PHOTOGRAPHER")));
+        return withPackage(id, status);
+    }
+
+    private long withPackage(long id, String status) {
         long packageId = insertPackage(vendorCategoryId("PHOTOGRAPHER"));
         jdbc.update("UPDATE task SET status = ?, selected_vendor_package_id = ?, selected_price = 150000.00 WHERE id = ?",
                 status, packageId, id);
         return id;
+    }
+
+    private void assertDefaultCategoryLocked(long id, Map<String, Object> body) throws Exception {
+        Map<String, Object> before = taskRow(id);
+        update(id, body)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(TaskErrorCodes.TASK_CATEGORY_LOCKED))
+                .andExpect(jsonPath("$.message").value(TaskErrorCodes.DEFAULT_CATEGORY_LOCKED_MESSAGE));
+        assertThat(taskRow(id)).isEqualTo(before);
     }
 
     private long insertPackage(long categoryId) {
